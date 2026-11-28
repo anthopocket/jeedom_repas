@@ -1,4 +1,4 @@
-# Plugin Jeedom « repas » — v12.0
+# Plugin Jeedom « repas » — v12.0.1
 
 Repas selon le plan de la diététicienne : menu de la semaine, calories du jour, liste de courses et recettes. L'IA est ton plugin Agent Ollama (Ollama local) : il propose et adapte les recettes, compose les menus et relit les courses, depuis le panneau.
 

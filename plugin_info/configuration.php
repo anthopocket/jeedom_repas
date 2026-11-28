@@ -58,7 +58,7 @@ try {
 } catch (Exception $e) {
 }
 foreach ($eqAgenda as $eqA) {
-    echo '                    <option value="' . $eqA->getId() . '">' . $eqA->getHumanName(true) . '</option>' . "\n";
+    echo '                    <option value="' . $eqA->getId() . '">' . htmlspecialchars($eqA->getHumanName()) . '</option>' . "\n";
 }
 ?>
                 </select>
@@ -139,7 +139,7 @@ foreach ($eqAgenda as $eqA) {
                 <?php
                 try {
                     foreach ((array) eqLogic::byType('ollamaAgent') as $oa) {
-                        echo '<option value="' . $oa->getId() . '">' . htmlspecialchars($oa->getHumanName(true, true)) . '</option>';
+                        echo '<option value="' . $oa->getId() . '">' . htmlspecialchars($oa->getHumanName()) . '</option>';
                     }
                 } catch (Exception $e) {
                 }
