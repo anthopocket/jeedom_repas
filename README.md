@@ -1,4 +1,4 @@
-# Plugin Jeedom « repas » — v12.0.1
+# Plugin Jeedom « repas » — v12.1.1
 
 Repas selon le plan de la diététicienne : menu de la semaine, calories du jour, liste de courses et recettes. L'IA est ton plugin Agent Ollama (Ollama local) : il propose et adapte les recettes, compose les menus et relit les courses, depuis le panneau.
 
@@ -80,6 +80,7 @@ Repas selon le plan de la diététicienne : menu de la semaine, calories du jour
 Les calories sont des estimations à partir de la table Ciqual (Anses), à 10 à 20 % près. Les ingrédients introuvables sont listés comme « non comptés ».
 
 ## Historique
+- **v12.1** : Recettes → « Exporter » / « Importer » : ton carnet (recettes de l'IA, du web, perso, assemblages composés, avis sur les recettes de base) passe d'un Jeedom à l'autre dans un fichier .json. À l'import, une recette déjà présente (même nom) n'est pas doublée : elle reçoit seulement ton avis, ta note et ton commentaire s'il n'y en avait pas ; les assemblages retrouvent leurs éléments.
 - **v12.0** : une seule IA, le plugin Agent Ollama. Abonnement Claude (programme Claude Code, connexion, jeton), clé API Anthropic, « autre IA » et l'ancien relais agentia retirés : plus de dépendances à installer. À la mise à jour, le jeton, la clé et le dossier de connexion Claude sont effacés. Les règles du régime, les vérifications et l'agent repas restent dans le plugin ; ils envoient leurs demandes à Agent Ollama.
 - **v11.8** : IA « Le plugin Agent Ollama » : l'IA et l'agent du plugin repas passent par ton plugin ollamaAgent (son adresse d'Ollama, le modèle de l'agent choisi, de type Repas par défaut ; modèle et taille de contexte réglables). Choisi tout seul si ollamaAgent est installé et qu'aucune IA n'est réglée. Courses : garde-fous renforcés sur les regroupements proposés par l'IA (couleur, morceau, variété : « oignon rouge » reste à part).
 - **v11.7** : liste de courses sans doublons. Herbes, épices et aromates regroupés selon leur forme (« gingembre frais râpé » = « gingembre frais », « curcuma » = « curcuma en poudre », mais coriandre fraîche ≠ coriandre en poudre) ; herbes fraîches en bouquets, épices en pot (rien si le pot est au placard), rangées au bon rayon. L'IA (ou l'agent) relit la liste après chaque menu qu'elle compose, et sur le bouton « Regrouper les doublons » : le plugin vérifie, additionne les quantités et retient chaque regroupement (liste « regroupements appris », modifiable).

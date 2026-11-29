@@ -279,6 +279,12 @@ try {
         case 'viderMenus':
             $fin(repas::viderMenus(init('debut', ''), init('fin', '')));
 
+        case 'exporterRecettes':
+            ajax::success(repas::exporterRecettes());
+
+        case 'importerRecettes':
+            $fin(repas::importerRecettes(init('donnees')));
+
         case 'importRecettesBase':
             $fin(repas::importRecettesBase(true));
     }

@@ -264,6 +264,101 @@ class repas extends eqLogic {
     }
 
     /** Importe la bibliothèque de départ si aucune recette « base » n'existe */
+    /* ---------------- v12.1 : export / import du carnet (Jeedom de test → prod) ---------------- */
+
+    private static function colonnesRecette() {
+        $c = array();
+        foreach ((array) DB::Prepare("SHOW COLUMNS FROM repas_recette", array(), DB::FETCH_TYPE_ALL) as $r) {
+            $c[] = $r['Field'];
+        }
+        return $c;
+    }
+
+    /** Ton carnet : tes recettes (IA, web, perso, assemblages composés) et tes avis sur les recettes de base */
+    public static function exporterRecettes() {
+        $out = array();
+        foreach ((array) DB::Prepare("SELECT * FROM repas_recette WHERE origine <> 'auto' ORDER BY id", array(), DB::FETCH_TYPE_ALL) as $r) {
+            if ($r['origine'] === 'base') {
+                if (intval($r['avis']) == 0 && $r['note'] === null && trim((string) $r['commentaire']) === '' && intval($r['nb_fait']) == 0) {
+                    continue; // recette de base jamais touchée : déjà dans le plugin
+                }
+                $r = array_intersect_key($r, array_flip(array('id', 'nom', 'origine', 'avis', 'note', 'commentaire', 'nb_fait', 'derniere_date', 'plaisir', 'gamelle', 'moment')));
+            }
+            $out[] = $r;
+        }
+        return array('plugin' => 'repas', 'version' => 1, 'date' => date('Y-m-d H:i'), 'recettes' => $out);
+    }
+
+    /**
+     * Ajoute le carnet exporté : une recette déjà présente (même nom) n'est pas doublée,
+     * elle reçoit seulement ton avis, ta note et ton commentaire s'il n'y en avait pas.
+     */
+    public static function importerRecettes($json) {
+        $d = is_array($json) ? $json : json_decode((string) $json, true);
+        if (!is_array($d) || ($d['plugin'] ?? '') !== 'repas' || !is_array($d['recettes'] ?? null)) {
+            throw new Exception(__('Ce fichier n\'est pas un export du carnet du plugin repas', __FILE__));
+        }
+        $cols = array_flip(self::colonnesRecette());
+        unset($cols['id']);
+        $parNom = array();
+        foreach ((array) DB::Prepare("SELECT id, nom, avis, note, commentaire FROM repas_recette", array(), DB::FETCH_TYPE_ALL) as $r) {
+            $parNom[self::norm($r['nom'])] = $r;
+        }
+        $map = array();
+        $assemblages = array();
+        $n = array('ajoutees' => 0, 'avis' => 0, 'deja' => 0);
+        foreach ($d['recettes'] as $r) {
+            if (!is_array($r) || trim((string) ($r['nom'] ?? '')) === '') {
+                continue;
+            }
+            $cle = self::norm($r['nom']);
+            if (isset($parNom[$cle])) {
+                $ici = $parNom[$cle];
+                $map[intval($r['id'] ?? 0)] = intval($ici['id']);
+                $maj = array();
+                if (intval($ici['avis']) == 0 && intval($r['avis'] ?? 0) != 0) $maj['avis'] = intval($r['avis']);
+                if ($ici['note'] === null && ($r['note'] ?? null) !== null) $maj['note'] = intval($r['note']);
+                if (trim((string) $ici['commentaire']) === '' && trim((string) ($r['commentaire'] ?? '')) !== '') $maj['commentaire'] = (string) $r['commentaire'];
+                if (count($maj)) {
+                    $set = implode(', ', array_map(function ($k) { return '`' . $k . '` = :' . $k; }, array_keys($maj)));
+                    DB::Prepare("UPDATE repas_recette SET " . $set . " WHERE id = :id", array_merge($maj, array('id' => intval($ici['id']))), DB::FETCH_TYPE_ROW);
+                    $n['avis']++;
+                } else {
+                    $n['deja']++;
+                }
+                continue;
+            }
+            if (($r['origine'] ?? '') === 'base') {
+                continue; // avis sur une recette de base absente ici : rien à créer
+            }
+            $ligne = array_intersect_key($r, $cols);
+            $ligne['statut'] = $ligne['statut'] ?? 'valide';
+            $ks = array_keys($ligne);
+            DB::Prepare("INSERT INTO repas_recette (`" . implode('`, `', $ks) . "`) VALUES (:" . implode(', :', $ks) . ")", $ligne, DB::FETCH_TYPE_ROW);
+            $id = intval(DB::Prepare("SELECT LAST_INSERT_ID() AS id", array(), DB::FETCH_TYPE_ROW)['id']);
+            $map[intval($r['id'] ?? 0)] = $id;
+            $parNom[$cle] = array('id' => $id, 'nom' => $r['nom'], 'avis' => $r['avis'] ?? 0, 'note' => $r['note'] ?? null, 'commentaire' => $r['commentaire'] ?? '');
+            if (($r['type'] ?? '') === 'assemblage' && !empty($r['composants'])) {
+                $assemblages[$id] = (string) $r['composants'];
+            }
+            $n['ajoutees']++;
+        }
+        // assemblages : les numéros des éléments ont changé
+        foreach ($assemblages as $id => $comp) {
+            $ids = array();
+            foreach (explode('-', $comp) as $x) {
+                $ids[] = isset($map[intval($x)]) ? $map[intval($x)] : 0;
+            }
+            if (in_array(0, $ids, true)) {
+                DB::Prepare("UPDATE repas_recette SET composants = NULL WHERE id = :id", array('id' => $id), DB::FETCH_TYPE_ROW);
+            } else {
+                DB::Prepare("UPDATE repas_recette SET composants = :c WHERE id = :id", array('c' => implode('-', $ids), 'id' => $id), DB::FETCH_TYPE_ROW);
+            }
+        }
+        log::add('repas', 'info', 'Import du carnet : ' . $n['ajoutees'] . ' recette(s) ajoutée(s), ' . $n['avis'] . ' avis repris, ' . $n['deja'] . ' déjà présente(s)');
+        return $n;
+    }
+
     public static function importRecettesBase($force = false) {
         $n = DB::Prepare("SELECT COUNT(*) AS n FROM repas_recette WHERE origine = 'base'", array(), DB::FETCH_TYPE_ROW);
         $dejaImportees = intval($n['n']) > 0;

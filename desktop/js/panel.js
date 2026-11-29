@@ -798,7 +798,10 @@
     h += '<input class="rp-grow" data-chg="filtre" placeholder="Rechercher une recette" value="' + esc(S.filtre) + '">'
     h += '<select data-chg="filtreAvis">' + [['toutes', 'Toutes'], ['aimees', 'Aimées ♥'], ['plaisir', 'Plaisir 🎉'], ['gamelle', 'En gamelle 🥡'], ['claude', 'Écrites par l\'IA'], ['refusees', 'Refusées']].map(function (o) { return '<option value="' + o[0] + '"' + (S.filtreAvis === o[0] ? ' selected' : '') + '>' + o[1] + '</option>' }).join('') + '</select>'
     h += '<select data-chg="filtreType">' + [['tous', 'Plats et éléments'], ['plat', '🍽 Plats complets'], ['proteine', '🍗 Protéines'], ['legume', '🥦 Légumes'], ['feculent', '🍚 Féculents'], ['assemblage', '🧩 Assemblages']].map(function (o) { return '<option value="' + o[0] + '"' + (S.filtreType === o[0] ? ' selected' : '') + '>' + o[1] + '</option>' }).join('') + '</select>'
-    h += '<button class="rp-btn acc" data-act="newRecette"><i class="fas fa-plus"></i> Nouvelle recette</button></div>'
+    h += '<button class="rp-btn acc" data-act="newRecette"><i class="fas fa-plus"></i> Nouvelle recette</button>'
+    h += '<button class="rp-btn" data-act="exporterRecettes" title="Télécharger ton carnet (pour l\'ajouter sur un autre Jeedom)"><i class="fas fa-file-export"></i> Exporter</button>'
+    h += '<button class="rp-btn" data-act="importerRecettes" title="Ajouter un carnet exporté : les recettes déjà présentes ne sont pas doublées"><i class="fas fa-file-import"></i> Importer</button>'
+    h += '<input type="file" id="rp-import" accept=".json,application/json" style="display:none"></div>'
     var f = S.filtre.toLowerCase()
     var list = S.data.recettes.filter(function (r) {
       var t = r.type || 'plat'
@@ -1118,6 +1121,37 @@
         ac.semaine = S.data.semaine.debut
         act('ajouterCourse', ac); break
       case 'importBase': act('importRecettesBase', {}); break
+      case 'exporterRecettes':
+        api('exporterRecettes', {}).then(function (d) {
+          var blob = new Blob([JSON.stringify(d, null, 1)], { type: 'application/json' })
+          var a = document.createElement('a')
+          a.href = URL.createObjectURL(blob)
+          a.download = 'repas-carnet-' + d.date.slice(0, 10) + '.json'
+          a.target = '_blank'
+          a.setAttribute('data-jeedom-ignore', '1')
+          // clic qui ne remonte pas : sinon Jeedom l'intercepte et essaie d'ouvrir le lien comme une page
+          a.dispatchEvent(new MouseEvent('click', { bubbles: false, cancelable: true, view: window }))
+          setTimeout(function () { URL.revokeObjectURL(a.href) }, 30000)
+          alerte(d.recettes.length + ' recette(s) exportée(s)', 'success')
+        })
+        break
+      case 'importerRecettes':
+        var fi = root.querySelector('#rp-import')
+        fi.onchange = function () {
+          var file = fi.files && fi.files[0]
+          if (!file) return
+          var rd = new FileReader()
+          rd.onload = function () {
+            api('importerRecettes', { donnees: rd.result }).then(function (n) {
+              alerte(n.ajoutees + ' recette(s) ajoutée(s), ' + n.avis + ' avis repris, ' + n.deja + ' déjà présente(s)', 'success')
+              return load()
+            })
+          }
+          rd.readAsText(file)
+        }
+        fi.value = ''
+        fi.click()
+        break
       case 'viderSemaine':
         confirmer('Effacer tous les repas de cette semaine (et sa liste de courses non cochée) ? Les repas déjà mangés sont annulés et leurs ingrédients remis au frigo.', function () {
           api('viderMenus', { debut: S.data.semaine.debut, fin: S.data.semaine.fin }).then(function (n) { alerte(n + ' repas effacé(s)', 'success'); return load() })
