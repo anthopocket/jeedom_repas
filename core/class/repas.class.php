@@ -710,7 +710,7 @@ class repas extends eqLogic {
         }
         $defauts = array(
             'garde_parite' => 'paire', 'garde_actif' => 1, 'enfant_coef' => 0.7,
-            'base_actives' => 1, 'salade_seuil' => 20, 'salade_mois' => '5,6,7,8,9', 'salade_temp_cmd' => '', 'accomp_legume' => 'auto', 'ia_json' => 1, 'ia_sans_reflexion' => 1, 'nuit_actif' => 0, 'nuit_menu' => 1, 'menu_agent' => 1, 'agent_tours' => 20, 'nuit_heure' => 2, 'nuit_frequence' => 'veille', 'nuit_nb' => 3, 'nuit_reflexion' => 1, 'nuit_delai' => 3600, 'nuit_reflexion_max' => 2500, 'ollamaagent_ctx' => 16384, 'web_actif' => 0, 'web_nb' => 3, 'ia_compact' => 1, 'ia_fidelite' => 'fidele', 'accomp_feculent' => 'riz', 'ig_bas_soir' => 1,
+            'base_actives' => 1, 'salade_seuil' => 20, 'salade_mois' => '5,6,7,8,9', 'salade_temp_cmd' => '', 'accomp_legume' => 'auto', 'ia_json' => 1, 'ia_sans_reflexion' => 1, 'nuit_actif' => 0, 'nuit_menu' => 1, 'menu_agent' => 1, 'agent_tours' => 20, 'nuit_heure' => 2, 'nuit_frequence' => 'veille', 'nuit_nb' => 3, 'nuit_reflexion' => 1, 'nuit_delai' => 3600, 'nuit_reflexion_max' => 2500, 'ollamaagent_ctx' => 16384, 'web_actif' => 0, 'web_nb' => 3, 'web_profondeur' => 4, 'ia_compact' => 1, 'ia_fidelite' => 'fidele', 'accomp_feculent' => 'riz', 'ig_bas_soir' => 1,
             'jour_generation' => 5, 'heure_generation' => 8,
             'generation_auto' => 1, 'pct_favoris' => 50, 'pct_assemblages' => 60, 'ecart_semaines' => 3,
             'travail_actif' => 1, 'travail_j1' => 1, 'travail_j2' => 1, 'travail_j3' => 1, 'travail_j4' => 1, 'travail_j5' => 1, 'travail_j6' => 0, 'travail_j7' => 0, 'soirs_plaisir' => 3, 'gamelle_max' => 2,

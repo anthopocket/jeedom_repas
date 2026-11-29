@@ -213,8 +213,11 @@ foreach ($eqAgenda as $eqA) {
                     <a class="btn btn-default btn-sm" id="bt_repasWeb"><i class="fas fa-search"></i> {{Tester la recherche}}</a>
                 </div>
                 <span id="span_repasWeb"></span>
-                <div style="margin-top:6px">{{Sites préférés (un par ligne, cherchés en premier)}}</div>
-                <textarea class="configKey form-control" data-l1key="web_sites" rows="3" style="max-width:420px" placeholder="recettefamille.uplodati.com&#10;marmiton.org"></textarea>
+                <div class="form-inline" style="margin-top:6px">{{Recherche}} <select class="configKey form-control input-sm" data-l1key="web_profondeur">
+                    <option value="1">{{rapide (1 site préféré)}}</option><option value="4">{{approfondie (4 sites, garde les meilleures)}}</option><option value="20">{{très approfondie (20 sites, plusieurs minutes)}}</option></select>
+                    <sup><i class="fas fa-question-circle tooltips" title="{{Le plugin fouille plusieurs de tes sites préférés (tirés au hasard à chaque recherche), lit plus de recettes qu'il n'en faut, une par site, puis garde pour l'IA les plus proches de ta demande, sans ce que tu n'aimes pas et pas trop compliquées. L'IA ne reçoit pas plus de recettes : seulement les meilleures.}}"></i></sup></div>
+                <div style="margin-top:6px">{{Sites préférés (un par ligne, cherchés en premier)}} <a class="btn btn-default btn-xs" id="bt_repasSitesConseilles"><i class="fas fa-plus"></i> {{Ajouter les sites conseillés}}</a></div>
+                <textarea class="configKey form-control" data-l1key="web_sites" rows="6" style="max-width:420px" placeholder="recettefamille.uplodati.com&#10;marmiton.org"></textarea>
                 <div class="help-block">{{Dans SearXNG, le format JSON doit être autorisé (settings.yml : search → formats : html, json).}}</div>
             </div>
         </div>
@@ -369,6 +372,15 @@ function repasCfg(action, data, span, ok) {
     }
   })
 }
+$('#bt_repasSitesConseilles').off('click').on('click', function () {
+  var conseilles = ['marmiton.org', '750g.com', 'cuisineaz.com', 'cuisine.journaldesfemmes.fr', 'ricardocuisine.com', 'chefsimon.com', 'hervecuisine.com',
+    'cuisineactuelle.fr', 'femmeactuelle.fr', 'papillesetpupilles.fr', 'ptitchef.com', 'lesfoodies.com', 'regal.fr', 'elle.fr', 'odelices.ouest-france.fr',
+    'cuisine-libre.org', 'lacuisinedebernard.com', 'croq-kilos.com', 'demotivateur.fr', 'cookpad.com', 'mangerbouger.fr', 'recettefamille.uplodati.com']
+  var ta = $('textarea[data-l1key=web_sites]')
+  var deja = ta.val().split(/[\r\n]+/).map(function (l) { return l.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '') }).filter(Boolean)
+  conseilles.forEach(function (c) { if (deja.indexOf(c) < 0) deja.push(c) })
+  ta.val(deja.join('\n')).trigger('change')
+})
 $('#bt_repasRegimeDefaut').off('click').on('click', function () {
   repasCfg('iaRegimeDefaut', {}, $('#span_repasConsignes'), function (t) {
     $('#ta_repasRegime').val(t)

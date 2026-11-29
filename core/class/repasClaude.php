@@ -340,15 +340,63 @@ class repasClaude {
         return false;
     }
 
+    /** v12.2 : nombre de sites préférés fouillés à chaque recherche (1 = rapide, 4 = approfondie, 20 = très approfondie) */
+    public static function profondeurWeb() {
+        $p = intval(config::byKey('web_profondeur', 'repas', 4));
+        return max(1, min(20, $p == 8 ? 20 : $p)); // ancien « 8 » = très approfondie = 20 sites
+    }
+
     private static function requeteWeb($envie, $moment) {
         $q = self::requeteWebBase($envie, $moment);
         $sites = self::sitesPreferes();
         if (count($sites)) {
-            shuffle($sites);
-            // 1re recherche sur un site préféré (SearXNG comprend « site: »), puis la recherche normale
-            array_unshift($q, $q[0] . ' site:' . $sites[0]);
+            shuffle($sites); // tous les sites passent à tour de rôle d'une recherche à l'autre
+            // d'abord plusieurs sites préférés (SearXNG comprend « site: »), puis la recherche normale
+            $par = array();
+            foreach (array_slice($sites, 0, self::profondeurWeb()) as $site) {
+                $par[] = $q[0] . ' site:' . $site;
+            }
+            $q = array_merge($par, $q);
         }
         return $q;
+    }
+
+    /**
+     * v12.2 : recherche approfondie. Le plugin lit plus de recettes qu'il n'en faut (une par site),
+     * puis garde pour l'IA les plus proches de la demande, sans ce que tu n'aimes pas, et pas trop compliquées.
+     */
+    private static function trierInspirations($cands, $envie, $nb) {
+        $mots = array_values(array_filter(explode(' ', repas::norm($envie)), function ($m) {
+            return mb_strlen($m) > 3 && !in_array($m, array('recette', 'recettes', 'plat', 'plats', 'avec', 'pour', 'leger', 'legere', 'facile', 'rapide', 'maison', 'soir', 'midi'), true);
+        }));
+        $naime = array();
+        foreach (repas::gouts() as $g) {
+            if ($g['type'] == 'naime_pas') $naime[] = $g['nom'];
+        }
+        foreach ($cands as $i => &$c) {
+            $titre = ' ' . repas::norm($c['titre']) . ' ';
+            $tout = $titre . ' ' . repas::norm(implode(' ', $c['ingredients']));
+            $sc = 0;
+            foreach ($mots as $m) {
+                if (strpos($titre, ' ' . repas::singulier($m)) !== false || strpos($titre, ' ' . $m) !== false) $sc += 3;
+                elseif (strpos($tout, repas::singulier($m)) !== false) $sc += 1;
+            }
+            foreach ($naime as $n) {
+                if (repas::contient($tout, $n)) $sc -= 4;
+            }
+            $ni = count($c['ingredients']);
+            $sc += $ni <= 12 ? 1 : ($ni > 18 ? -1 : 0);
+            if (self::hotePrefere(parse_url((string) $c['url'], PHP_URL_HOST))) $sc += 1;
+            if (!empty($c['texte'])) $sc -= 0.5; // lue dans le texte de la page : un peu moins sûre
+            $c['_score'] = $sc - $i * 0.01; // à égalité, l'ordre de la recherche
+        }
+        unset($c);
+        usort($cands, function ($a, $b) {
+            return $b['_score'] <=> $a['_score'];
+        });
+        $out = array_slice($cands, 0, $nb);
+        foreach ($out as &$c) unset($c['_score']);
+        return $out;
     }
 
     /** Lien collé depuis Facebook, Instagram… : on retire les paramètres de suivi (fbclid, utm_…) */
@@ -413,17 +461,21 @@ class repasClaude {
     }
 
     /** Recherche SearXNG puis lecture des recettes (données « Recipe » des pages : ingrédients et étapes) */
-    public static function inspirationsWeb($requetes, $nb = 3) {
+    public static function inspirationsWeb($requetes, $nb = 3, $envie = '') {
         $out = array();
         $vus = array();
         $lus = 0;
         $liste = array_values((array) $requetes);
+        // recherche approfondie : on rassemble plus de candidates (une par site), puis on garde les meilleures
+        $prof = self::profondeurWeb();
+        $viser = $prof > 1 ? min(20, max($nb, $prof >= 20 ? $nb * 6 : $nb * 2)) : $nb;
+        $parRequete = $prof >= 20 ? 1 : ($prof > 1 ? 2 : $viser); // 1 ou 2 recettes par recherche, pour varier les sites
         foreach ($liste as $i => $requete) {
-            if (count($out) >= $nb) {
+            if (count($out) >= $viser) {
                 break;
             }
             try {
-                $lus += self::chercherWeb($requete, $nb, $out, $vus);
+                $lus += self::chercherWeb($requete, min($viser, count($out) + $parRequete), $out, $vus);
             } catch (Exception $e) {
                 if (count($out) == 0 && $i == count($liste) - 1) {
                     throw $e;
@@ -431,8 +483,12 @@ class repasClaude {
                 log::add('repas', 'warning', 'Recherche web « ' . $requete . ' » : ' . $e->getMessage());
             }
         }
-        self::progres(array('phase' => 'web', 'texte' => count($out) . ' recette(s) trouvée(s) sur ' . $lus . ' page(s) lue(s), envoi à ' . self::nom() . '…'));
-        log::add('repas', 'info', 'Recherche web « ' . implode(' » puis « ', $liste) . ' » : ' . $lus . ' page(s) lue(s), ' . count($out) . ' recette(s) — ' . implode(' ; ', array_column($out, 'url')));
+        $trouvees = count($out);
+        if ($trouvees > $nb) {
+            $out = self::trierInspirations($out, $envie, $nb);
+        }
+        self::progres(array('phase' => 'web', 'texte' => $trouvees . ' recette(s) trouvée(s) sur ' . $lus . ' page(s) lue(s), ' . count($out) . ' gardée(s), envoi à ' . self::nom() . '…'));
+        log::add('repas', 'info', 'Recherche web « ' . implode(' » puis « ', $liste) . ' » : ' . $lus . ' page(s) lue(s), ' . $trouvees . ' recette(s), gardées : ' . implode(' ; ', array_column($out, 'url')));
         return $out;
     }
 
@@ -470,7 +526,13 @@ class repasClaude {
             self::progres(array('phase' => 'web', 'texte' => 'Lit ' . $hote . ' (' . (count($out) + 1) . '/' . $nb . ')…'));
             list($html, $c) = self::httpGet($url, 12);
             $r = $c == 200 ? self::recetteDansPage($html) : null;
+            $cleT = $r !== null ? 't ' . repas::norm($r['titre']) : '';
+            if ($r !== null && isset($vus[$cleT])) {
+                $vus[$hote] = 1;
+                continue; // même recette recopiée sur un autre site
+            }
             if ($r !== null && count($r['ingredients']) >= 3) {
+                $vus[$cleT] = 1;
                 $r['url'] = $url;
                 $out[] = $r;
                 $vus[$hote] = 1; // une recette par site
@@ -1160,7 +1222,7 @@ class repasClaude {
         } elseif (self::webActif()) {
             try {
                 $nbWeb = max(1, intval(config::byKey('web_nb', 'repas', 3)));
-                $inspi = self::inspirationsWeb(self::requeteWeb($envie, $moment), self::compact() ? min(3, $nbWeb) : max($nb, $nbWeb));
+                $inspi = self::inspirationsWeb(self::requeteWeb($envie, $moment), self::compact() ? min(3, $nbWeb) : max($nb, $nbWeb), $envie);
             } catch (Exception $e) {
                 log::add('repas', 'warning', 'Recherche web : ' . $e->getMessage());
                 self::progres(array('phase' => 'web', 'texte' => 'Recherche web impossible (' . $e->getMessage() . ') : l\'IA continue de mémoire.'));
