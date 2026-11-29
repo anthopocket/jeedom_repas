@@ -29,11 +29,6 @@ class repasClaude {
 
     /* ----------------------------------------------------------------- installation et réglages */
 
-    /** v12.0 : une seule IA, le plugin Agent Ollama (ollamaAgent), qui parle à Ollama */
-    public static function mode() {
-        return 'ollamaagent';
-    }
-
     /** v11.8 : plugin Agent Ollama (ollamaAgent) installé et actif ? */
     public static function ollamaAgentPresent() {
         if (!class_exists('ollamaAgent')) {
@@ -235,9 +230,8 @@ class repasClaude {
             switch ($t['action']) {
                 case 'proposer':
                     $res = self::proposer($p['envie'] ?? '', $p['nb'] ?? 3, $p['moment'] ?? 'tous', $p['type'] ?? 'plat');
-                    if (self::$nuit) {
-                        self::garderPropositionsNuit($res);
-                    }
+                    // v12.3 : gardées côté Jeedom (même si le panneau a été fermé) jusqu'à Enregistrer ou Écarter
+                    self::garderPropositionsNuit($res, self::$nuit);
                     break;
                 case 'adapter':
                     $res = self::adapterFormulaire((array) ($p['recette'] ?? array()), $p['demande'] ?? '');
@@ -283,16 +277,20 @@ class repasClaude {
         $t = json_decode((string) file_get_contents($f), true);
         $out = array('etat' => $t['etat'] ?? 'attente', 'depuis' => time() - intval($t['debut'] ?? time()), 'delai' => intval($t['delai'] ?? 240),
             'progres' => $t['progres'] ?? null, 'ia' => self::nom(), 'flux' => 0);
+        // v12.3 : le résultat reste lisible (tablette et PC peuvent suivre la même demande) ; marqué « vu » à la 1re lecture
         if ($out['etat'] == 'fini') {
             $out['resultat'] = $t['resultat'] ?? null;
-            @unlink($f);
         } elseif ($out['etat'] == 'erreur') {
             $out['message'] = $t['message'] ?? 'erreur';
-            @unlink($f);
         } elseif ($out['depuis'] > $out['delai'] + 120) {
             $out['etat'] = 'erreur';
             $out['message'] = self::nom() . ' n\'a pas répondu à temps';
-            @unlink($f);
+            $t['etat'] = 'erreur';
+            $t['message'] = $out['message'];
+        }
+        if (in_array($out['etat'], array('fini', 'erreur'), true) && empty($t['vu'])) {
+            $t['vu'] = time();
+            self::ecrireTache($f, $t);
         }
         return $out;
     }
@@ -317,8 +315,6 @@ class repasClaude {
         return intval(config::byKey('web_actif', 'repas', 0)) == 1 && trim((string) config::byKey('web_url', 'repas', '')) !== '';
     }
 
-    /** Ce qu'on cherche : ton envie, sinon (nuit) le premier groupe qui manque dans le carnet */
-    /** Recherches à faire : ta demande, sinon des plats précis (ce qui manque dans le carnet × légume de saison) */
     /** v11.5 : sites préférés (réglage), sans « https:// » ni chemin */
     public static function sitesPreferes() {
         $out = array();
@@ -414,6 +410,7 @@ class repasClaude {
             . (count($q) ? '?' . http_build_query($q) : '');
     }
 
+    /** Recherches à faire : ta demande, sinon des plats précis (ce qui manque dans le carnet × légume de saison) */
     private static function requeteWebBase($envie, $moment) {
         if ($envie !== '' && mb_strlen($envie) < 120) {
             $q = array('recette ' . $envie);
@@ -696,7 +693,6 @@ class repasClaude {
         log::add('repas', 'info', 'Travail de la nuit lancé (' . self::nom() . ') : ' . ($menu ? 'menu de la semaine' : '') . ($menu && $prop ? ' + ' : '') . ($prop ? 'propositions' : ''));
     }
 
-    /** La nuit : d'abord le menu (le plus important), puis les propositions ; un échec n'empêche pas l'autre */
     /** v11.7 : après un menu fait par l'IA ou l'agent, l'IA relit la liste de courses (doublons) */
     public static function relireCourses($offset, &$res) {
         try {
@@ -709,6 +705,7 @@ class repasClaude {
         }
     }
 
+    /** La nuit : d'abord le menu (le plus important), puis les propositions ; un échec n'empêche pas l'autre */
     public static function travailNuit($p) {
         $res = array();
         $erreurs = array();
@@ -747,6 +744,7 @@ class repasClaude {
     }
 
     /** Envie de la nuit : ton texte, sinon ce qui manque dans le carnet (groupes de protéines × midi / soir) */
+    /** Ce qu'on cherche : ton envie, sinon (nuit) le premier groupe qui manque dans le carnet */
     public static function envieNuit() {
         $t = trim((string) config::byKey('nuit_envie', 'repas', ''));
         if ($t !== '') {
@@ -774,15 +772,39 @@ class repasClaude {
         return is_array($v) ? array_values($v) : array();
     }
 
-    private static function garderPropositionsNuit($liste) {
+    private static function garderPropositionsNuit(&$liste, $nuit = true) {
         $tout = self::propositionsNuit();
-        foreach ((array) $liste as $p) {
+        foreach ((array) $liste as $k => $p) {
             $p['uid'] = substr(md5(uniqid('', true)), 0, 10);
-            $p['nuit'] = date('d/m');
+            $p['nuit'] = $nuit ? date('d/m') : '';
+            $liste[$k] = $p;
             $tout[] = $p;
         }
-        config::save('propositions_nuit', array_slice($tout, -15), 'repas');
-        repasGen::setEtat(count((array) $liste) . ' recette(s) proposée(s) cette nuit par ' . self::nom() . ' : à voir dans Recettes');
+        config::save('propositions_nuit', array_slice($tout, -20), 'repas');
+        if ($nuit) {
+            repasGen::setEtat(count((array) $liste) . ' recette(s) proposée(s) cette nuit par ' . self::nom() . ' : à voir dans Recettes');
+        }
+    }
+
+    /** v12.3 : demandes à l'IA encore en cours (le panneau rouvert reprend leur suivi) */
+    public static function tachesEnCours() {
+        $out = array();
+        foreach ((array) glob(self::dossierTaches() . '/*.json') as $f) {
+            $t = json_decode((string) @file_get_contents($f), true);
+            if (!is_array($t) || !empty($t['vu'])) {
+                continue; // déjà lue par un panneau
+            }
+            $depuis = time() - intval($t['debut'] ?? time());
+            if (in_array($t['etat'] ?? '', array('attente', 'en_cours'), true) && $depuis > intval($t['delai'] ?? 240) + 600) {
+                continue; // tâche morte
+            }
+            if (!empty($t['params']['nuit']) && ($t['action'] ?? '') === 'proposer') {
+                continue; // propositions de la nuit : déjà dans Recettes
+            }
+            $out[] = array('id' => basename($f, '.json'), 'action' => (string) $t['action'], 'etat' => (string) ($t['etat'] ?? ''), 'depuis' => $depuis,
+                'recette_id' => intval($t['params']['recette']['id'] ?? 0));
+        }
+        return $out;
     }
 
     public static function retirerPropositionNuit($uid) {
@@ -1099,19 +1121,6 @@ class repasClaude {
         }
         return (count($adore) ? 'adore ' . implode(', ', $adore) . '. ' : '') . (count($non) ? "n'aime pas " . implode(', ', $non) . '.' : '');
     }
-
-    /** Catalogue compact : « 12 | Nom | tous | volaille | ❤ | fait 3× | gamelle » */
-    public static function recettesTexte() {
-        $rows = DB::Prepare("SELECT id, nom, moment, proteine, avis, note, nb_fait, gamelle, plaisir, origine FROM repas_recette ORDER BY nom", array(), DB::FETCH_TYPE_ALL);
-        $l = array('n° | nom | moment | protéine | avis | fois cuisinée | gamelle | origine');
-        foreach ((array) $rows as $r) {
-            $avis = intval($r['avis']) > 0 ? 'aimée' : (intval($r['avis']) < 0 ? 'pas aimée' : '-');
-            $l[] = $r['id'] . ' | ' . $r['nom'] . ' | ' . $r['moment'] . ' | ' . $r['proteine'] . ' | ' . $avis . ' | ' . intval($r['nb_fait'])
-                . ' | ' . (intval($r['gamelle']) ? 'oui' : 'non') . (intval($r['plaisir']) ? ' | plaisir' : '') . ' | ' . $r['origine'];
-        }
-        return implode("\n", $l);
-    }
-
 
     /** Texte du régime par défaut (fichier du plugin), modifiable dans la configuration */
     public static function regimeDefaut() {
@@ -1452,7 +1461,6 @@ class repasClaude {
         return $out;
     }
 
-    /** Les IA locales ne rangent pas toujours la réponse pareil : {"recettes":[…]}, {"recette":{…}}, une recette seule, une liste… */
     /** Réponses brutes de l'IA, écrites en entier dans le log si rien n'est lisible */
     private static $bruts = array();
 
@@ -1530,6 +1538,7 @@ class repasClaude {
         return $out;
     }
 
+    /** Les IA locales ne rangent pas toujours la réponse pareil : {"recettes":[…]}, {"recette":{…}}, une recette seule, une liste… */
     private static function listeRecettes($d) {
         $d = self::cles($d);
         if (!is_array($d)) {

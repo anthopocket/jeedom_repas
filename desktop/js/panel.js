@@ -66,7 +66,7 @@
     })
   }
   /** Demande à l'IA en tâche de fond : lancée, puis suivie toutes les 3 s (une IA locale peut mettre plusieurs minutes) */
-  var QUOI = { proposer: 'Propositions de recettes', adapter: 'Adaptation de la recette', verifier: 'Vérification de la recette', tester: 'Test', semaine: 'Menu de la semaine' }
+  var QUOI = { proposer: 'Propositions de recettes', adapter: 'Adaptation de la recette', verifier: 'Vérification de la recette', tester: 'Test', semaine: 'Menu de la semaine', courses: 'Relecture des courses' }
   var PHASES = {
     attente: ['hourglass-start', 'Démarrage…'],
     web: ['search', 'Cherche des recettes sur le web…'],
@@ -98,11 +98,39 @@
     if (pr.phase === 'web' && pr.texte) { h = h.replace('Cherche des recettes sur le web…', esc(pr.texte)); extrait = '' }
     if (extrait) h += '<div style="margin-top:6px;max-height:110px;overflow:hidden;white-space:pre-wrap;font-family:monospace;font-size:11px;opacity:.8;background:#111827;padding:6px;border-radius:6px;display:flex;flex-direction:column-reverse"><div>' + esc(extrait) + '</div></div>'
     if (!e.flux && !pr.phase) h += '<div style="margin-top:4px;opacity:.6;font-size:11px">' + (e.etat === 'attente' ? 'En file d\'attente…' : 'L\'IA travaille, la réponse arrive d\'un bloc.') + '</div>'
-    h += '<div style="margin-top:4px;opacity:.6;font-size:11px">Tu peux continuer à utiliser le panneau.</div>'
+    h += '<div style="margin-top:4px;opacity:.6;font-size:11px">Tu peux continuer à utiliser le panneau, ou le fermer : l\'IA continue sur Jeedom.</div>'
     box.innerHTML = h
   }
   function apiIA(quoi, params) {
     return api('iaLancer', { quoi: quoi, params: JSON.stringify(params || {}) }).then(function (tache) {
+      return suivreTache(quoi, tache)
+    })
+  }
+  // v12.3 : la demande continue sur Jeedom même si le panneau est fermé ; à la réouverture, on reprend son suivi
+  S.suivies = S.suivies || {}
+  function reprendreTaches(liste) {
+    ;(liste || []).forEach(function (t) {
+      if (S.suivies[t.id]) return
+      var quoi = t.action === 'nuit' ? 'semaine' : t.action
+      suivreTache(quoi, t.id).then(function (res) {
+        if (quoi === 'adapter' && res) {
+          // adaptation finie pendant que le panneau était fermé : on rouvre la recette adaptée
+          var ex = t.recette_id ? (S.data.recettes || []).filter(function (r) { return String(r.id) === String(t.recette_id) })[0] : null
+          S.tab = 'recettes'
+          S.editRecette = Object.assign({}, res, { id: t.recette_id || undefined, origine: ex ? ex.origine : 'claude' })
+          S.noteIA = res
+          alerte('Adaptation terminée : relis-la puis enregistre', 'success')
+          render(); return
+        }
+        var msg = { proposer: 'Propositions prêtes : à voir dans Recettes', semaine: 'Menu de la semaine prêt', courses: 'Liste de courses relue', verifier: 'Vérification terminée', adapter: 'Adaptation terminée (rouvre la recette pour la voir si elle n\'est pas affichée)', tester: 'Test terminé' }
+        alerte(msg[quoi] || 'Demande à l\'IA terminée', 'success')
+        return load()
+      }, function () {})
+    })
+  }
+  function suivreTache(quoi, tache) {
+    S.suivies[tache] = 1
+    {
       suiviIA(quoi, { etat: 'attente', depuis: 0, delai: 0, ia: (S.data.claude || {}).nom })
       return new Promise(function (resolve, reject) {
         function suivre() {
@@ -110,10 +138,10 @@
             type: 'POST', url: API, data: { action: 'iaEtat', tache: tache }, dataType: 'json', global: false,
             error: function () { setTimeout(suivre, 5000) }, // Jeedom occupé : on réessaie
             success: function (d) {
-              if (d.state != 'ok') { suiviIA(quoi, null); alerte(d.result); reject(d.result); return }
+              if (d.state != 'ok') { delete S.suivies[tache]; suiviIA(quoi, null); alerte(d.result); reject(d.result); return }
               var e = d.result
-              if (e.etat === 'fini') { suiviIA(quoi, null); resolve(e.resultat); return }
-              if (e.etat === 'erreur') { suiviIA(quoi, null); alerte(e.message); reject(e.message); return }
+              if (e.etat === 'fini') { delete S.suivies[tache]; suiviIA(quoi, null); resolve(e.resultat); return }
+              if (e.etat === 'erreur') { delete S.suivies[tache]; suiviIA(quoi, null); alerte(e.message); reject(e.message); return }
               suiviIA(quoi, e)
               setTimeout(suivre, 2000)
             }
@@ -121,7 +149,7 @@
         }
         setTimeout(suivre, 1500)
       })
-    })
+    }
   }
   function load() {
     return api('getAll', { offset: S.offset }).then(function (d) {
@@ -133,6 +161,7 @@
       })
       S.propositions = S.propositions.filter(function (x) { return !x.uid || (d.propositions_nuit || []).some(function (p) { return p.uid === x.uid }) })
       render()
+      reprendreTaches(d.taches_ia)
     })
   }
   function retirerProposition(k) {
@@ -700,7 +729,7 @@
     }).join('\n')
   }
   function IA() { return (S.data.claude || {}).nom || 'Agent Ollama' }
-  function noteClaude(p) {
+  function noteIA(p) {
     var h = ''
     if (p.changements) h += '<div class="rp-small"><i class="fas fa-robot"></i> ' + esc(p.changements) + '</div>'
     if (p.adaptations && p.adaptations.length) h += '<div class="rp-small"><i class="fas fa-balance-scale"></i> Ramenée au plan : ' + esc(p.adaptations.join(' ; ')) + '</div>'
@@ -738,11 +767,11 @@
     if (cl.ok) {
       h += '<div class="rp-lbl"><i class="fas fa-robot"></i> Change les quantités ou ajoute des ingrédients ci-dessus, dis à ' + esc(IA()) + ' ce que tu veux, et l\'IA adapte la recette (étapes comprises) en restant dans le plan</div>'
       h += '<div class="rp-row"><input class="rp-grow" id="rp-demande" value="' + esc(S.demande || '') + '" placeholder="J\'ai ajouté des champignons et du parmesan, je la veux plus crémeuse…">'
-      h += '<button class="rp-btn acc" data-act="adapterClaude"' + (S.claudeEnCours ? ' disabled' : '') + '>' + (S.claudeEnCours ? '<i class="fas fa-spinner fa-spin"></i> ' + esc(IA()) + ' adapte…' : '<i class="fas fa-magic"></i> Adapter avec ' + esc(IA())) + '</button></div>'
+      h += '<button class="rp-btn acc" data-act="adapterIA"' + (S.iaEnCours ? ' disabled' : '') + '>' + (S.iaEnCours ? '<i class="fas fa-spinner fa-spin"></i> ' + esc(IA()) + ' adapte…' : '<i class="fas fa-magic"></i> Adapter avec ' + esc(IA())) + '</button></div>'
     } else {
       h += '<div class="rp-small"><i class="fas fa-robot"></i> ' + esc(IA()) + ' n\'est pas prêt : ' + esc(cl.raison || 'voir la configuration du plugin') + '</div>'
     }
-    if (S.noteClaude) h += noteClaude(S.noteClaude)
+    if (S.noteIA) h += noteIA(S.noteIA)
     h += '</div>'
     h += '<div class="rp-row"><button class="rp-btn acc" data-act="saveRecette"><i class="fas fa-check"></i> Enregistrer</button><button class="rp-btn" data-act="cancelRecette">Annuler</button><span class="rp-small" id="rp-recerr" style="color:var(--rp-bad)"></span></div>'
     return h + '</div>'
@@ -756,12 +785,12 @@
     h += '<select data-f="nb">' + [1, 2, 3, 4, 5].map(function (n) { return '<option' + (n === 3 ? ' selected' : '') + '>' + n + '</option>' }).join('') + '</select>'
     h += '<select data-f="moment"><option value="tous">Midi ou soir</option><option value="midi">Midi</option><option value="soir">Soir</option></select>'
     h += '<select data-f="type">' + [['plat', '🍽 Plats complets'], ['proteine', '🍗 Protéines'], ['legume', '🥦 Légumes'], ['feculent', '🍚 Féculents']].map(function (o) { return '<option value="' + o[0] + '"' + ((S.typeProp || 'plat') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>' }).join('') + '</select>'
-    h += '<button class="rp-btn acc" data-act="proposerClaude"' + (S.claudeEnCours ? ' disabled' : '') + '>' + (S.claudeEnCours ? '<i class="fas fa-spinner fa-spin"></i> ' + esc(IA()) + ' cherche…' : '<i class="fas fa-lightbulb"></i> Proposer') + '</button></div>'
+    h += '<button class="rp-btn acc" data-act="proposerIA"' + (S.iaEnCours ? ' disabled' : '') + '>' + (S.iaEnCours ? '<i class="fas fa-spinner fa-spin"></i> ' + esc(IA()) + ' cherche…' : '<i class="fas fa-lightbulb"></i> Proposer') + '</button></div>'
     h += '<div class="rp-small">' + esc(IA()) + ' écrit des recettes gourmandes adaptées au plan. Tu peux les modifier (quantités, ingrédients) et lui demander de les adapter avant de les enregistrer.</div>'
     ;(S.propositions || []).forEach(function (p, k) {
       h += '<div class="rp-item" style="align-items:flex-start"><div class="rp-grow">' + badgeType(p) + (p.nuit ? '<span class="rp-badge" title="Proposée la nuit du ' + esc(p.nuit) + '">🌙 ' + esc(p.nuit) + '</span> ' : '') + '<b>' + esc(p.nom) + '</b> <span class="rp-small">' + esc(MOMENTS[p.moment] || '') + (p.temps ? ' · ' + p.temps + ' min' : '') + '</span>'
       if (p.source) h += '<div class="rp-small"><a href="' + esc(p.source) + '" target="_blank" rel="noopener"><i class="fas fa-external-link-alt"></i> inspirée de ' + esc((p.source.split('/')[2] || '').replace(/^www\./, '')) + '</a></div>'
-      h += '<div class="rp-small">' + esc(p.ingredients.map(function (i) { return (i.q !== null ? String(i.q).replace('.', ',') + (i.u && i.u !== 'u' ? ' ' + i.u : '') + ' ' : '') + i.n }).join(' · ')) + '</div>' + noteClaude(p) + '</div>'
+      h += '<div class="rp-small">' + esc(p.ingredients.map(function (i) { return (i.q !== null ? String(i.q).replace('.', ',') + (i.u && i.u !== 'u' ? ' ' + i.u : '') + ' ' : '') + i.n }).join(' · ')) + '</div>' + noteIA(p) + '</div>'
       h += '<button class="rp-btn sm acc" data-act="ouvrirProposition" data-k="' + k + '"><i class="fas fa-pen"></i> Modifier</button>'
       h += '<button class="rp-btn sm" data-act="garderProposition" data-k="' + k + '"><i class="fas fa-check"></i> Enregistrer</button>'
       h += '<button class="rp-btn sm" data-act="ecarterProposition" data-k="' + k + '" aria-label="écarter"><i class="fas fa-times"></i></button></div>'
@@ -1002,22 +1031,24 @@
       case 'voirCorrection':
         var cv = S.data.verifications[b.getAttribute('data-id')]
         S.editRecette = JSON.parse(JSON.stringify(cv.correction))
-        S.noteClaude = { changements: cv.resume, adaptations: cv.correction.adaptations || [], ecarts: cv.correction.ecarts || [] }
+        S.noteIA = { changements: cv.resume, adaptations: cv.correction.adaptations || [], ecarts: cv.correction.ecarts || [] }
         S.demande = ''; render(); window.scrollTo(0, 0); break
-      case 'newRecette': S.editRecette = { proteine: 'volaille', moment: 'tous', ingredients: [] }; S.noteClaude = null; S.demande = ''; render(); window.scrollTo(0, 0); break
-      case 'proposerClaude':
+      case 'newRecette': S.editRecette = { proteine: 'volaille', moment: 'tous', ingredients: [] }; S.noteIA = null; S.demande = ''; render(); window.scrollTo(0, 0); break
+      case 'proposerIA':
         var pq = champs('#rp-proposer')
         S.envie = pq.envie
-        S.claudeEnCours = true; render()
+        S.iaEnCours = true; render()
         S.typeProp = pq.type || 'plat'
         apiIA('proposer', { envie: pq.envie, nb: pq.nb, moment: pq.moment, type: S.typeProp }).then(function (l) {
-          S.claudeEnCours = false; S.propositions = (l || []).concat(S.propositions || []); render()
-        }, function () { S.claudeEnCours = false; render() })
+          S.iaEnCours = false
+          var neuves = (l || []).filter(function (p) { return !p.uid || !(S.propositions || []).some(function (x) { return x.uid === p.uid }) })
+          S.propositions = neuves.concat(S.propositions || []); render()
+        }, function () { S.iaEnCours = false; render() })
         break
       case 'ouvrirProposition':
         var pk = parseInt(b.getAttribute('data-k'), 10)
         S.editRecette = JSON.parse(JSON.stringify(S.propositions[pk])); S.editRecette.propK = pk
-        S.noteClaude = S.editRecette; S.demande = ''; render(); window.scrollTo(0, 0); break
+        S.noteIA = S.editRecette; S.demande = ''; render(); window.scrollTo(0, 0); break
       case 'ecarterProposition': retirerProposition(parseInt(b.getAttribute('data-k'), 10)); render(); break
       case 'garderProposition':
         var gk = parseInt(b.getAttribute('data-k'), 10)
@@ -1025,24 +1056,24 @@
         var gr = { nom: gp.nom, moment: gp.moment, proteine: gp.proteine, temps: gp.temps, ingredients_txt: ingLignes(gp.ingredients), etapes: gp.etapes, gamelle: gp.gamelle, plaisir: gp.plaisir, origine: 'claude', commentaire: gp.changements || '', source: gp.source || '', type: gp.type || 'plat', famille: gp.famille || '' }
         api('saveRecette', { recette: JSON.stringify(gr) }).then(function () { retirerProposition(gk); alerte('Recette enregistrée', 'success'); return load() })
         break
-      case 'adapterClaude':
+      case 'adapterIA':
         var ar = champs('#rp-recform')
         S.demande = (root.querySelector('#rp-demande') || {}).value || ''
         if (S.editRecette.id) ar.id = S.editRecette.id
         var garde = { id: S.editRecette.id, origine: S.editRecette.origine, propK: S.editRecette.propK, source: ar.source, commentaire: ar.commentaire }
         S.editRecette = Object.assign({}, S.editRecette, ar, { ingredients: (ar.ingredients_txt || '').split('\n').filter(function (x) { return x.trim() }).map(function (x) { return { q: null, u: '', n: x.trim() } }) })
-        S.claudeEnCours = true; render()
+        S.iaEnCours = true; render()
         apiIA('adapter', { recette: ar, demande: S.demande }).then(function (p) {
-          S.claudeEnCours = false
+          S.iaEnCours = false
           S.editRecette = Object.assign({}, p, garde, { origine: garde.id ? garde.origine : 'claude' })
-          S.noteClaude = p; render()
-        }, function () { S.claudeEnCours = false; render() })
+          S.noteIA = p; render()
+        }, function () { S.iaEnCours = false; render() })
         break
       case 'editRecette':
         S.editRecette = JSON.parse(JSON.stringify(S.data.recettes.filter(function (r) { return r.id == id })[0] || null))
-        S.noteClaude = null; S.demande = ''
+        S.noteIA = null; S.demande = ''
         render(); window.scrollTo(0, 0); break
-      case 'cancelRecette': S.editRecette = null; S.noteClaude = null; render(); break
+      case 'cancelRecette': S.editRecette = null; S.noteIA = null; render(); break
       case 'saveRecette':
         var r = champs('#rp-recform')
         if (!r.nom.trim()) { root.querySelector('#rp-recerr').textContent = 'Entre le nom de la recette'; return }
@@ -1051,7 +1082,7 @@
         var pkS = S.editRecette ? S.editRecette.propK : undefined
         api('saveRecette', { recette: JSON.stringify(r) }).then(function () {
           if (pkS !== undefined && S.propositions) retirerProposition(pkS)
-          S.editRecette = null; S.noteClaude = null; return load()
+          S.editRecette = null; S.noteIA = null; return load()
         })
         break
       case 'delRecette': confirmer('Supprimer cette recette ?', function () { act('delRecette', { id: id }) }); break

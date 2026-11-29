@@ -196,8 +196,8 @@ foreach ($eqAgenda as $eqA) {
         <div class="form-group">
             <label class="col-md-4 control-label"></label>
             <div class="col-md-8">
-                <a class="btn btn-default" id="bt_repasTestClaude"><i class="fas fa-plug"></i> {{Tester l'IA}}</a>
-                <span id="span_repasTestClaude"></span>
+                <a class="btn btn-default" id="bt_repasTestIA"><i class="fas fa-plug"></i> {{Tester l'IA}}</a>
+                <span id="span_repasTestIA"></span>
                 <div class="help-block">{{Sauvegarde la configuration avant de tester.}}</div>
             </div>
         </div>
@@ -412,8 +412,8 @@ $('#bt_repasWeb').off('click').on('click', function () {
     span.html('<span class="label label-success">' + $('<div>').text(r).html() + '</span>')
   })
 })
-$('#bt_repasTestClaude').off('click').on('click', function () {
-  var span = $('#span_repasTestClaude')
+$('#bt_repasTestIA').off('click').on('click', function () {
+  var span = $('#span_repasTestIA')
   span.html('<i class="fas fa-spinner fa-spin"></i> {{Test en cours (une IA locale peut mettre quelques minutes)…}}')
   repasCfg('iaLancer', { quoi: 'tester', params: '{}' }, span, function (tache) {
     function suivre() {

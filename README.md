@@ -1,4 +1,4 @@
-# Plugin Jeedom « repas » — v12.2.1
+# Plugin Jeedom « repas » — v12.4
 
 Repas selon le plan de la diététicienne : menu de la semaine, calories du jour, liste de courses et recettes. L'IA est ton plugin Agent Ollama (Ollama local) : il propose et adapte les recettes, compose les menus et relit les courses, depuis le panneau.
 
@@ -80,6 +80,8 @@ Repas selon le plan de la diététicienne : menu de la semaine, calories du jour
 Les calories sont des estimations à partir de la table Ciqual (Anses), à 10 à 20 % près. Les ingrédients introuvables sont listés comme « non comptés ».
 
 ## Historique
+- **v12.4** : nettoyage du code. Retirés : les anciennes mises à jour (v5 à v23 : Open Prices, tickets, Mealie, mcpIA, IA Claude, IMAP, anciennes recettes, agenda intégré) qui tournaient à chaque mise à jour ; les appels directs à l'IA qui bloquaient la page (remplacés par les demandes en arrière-plan) ; des fonctions, réglages et données que plus rien n'utilisait ; le dossier resources vide. Les goûts de départ (cheddar et emmental seulement) ne sont plus remis à chaque mise à jour : seulement à la première installation.
+- **v12.3** : on peut fermer le panneau pendant que l'IA travaille. La demande continue sur Jeedom ; à la réouverture (sur n'importe quel appareil), le panneau reprend son suivi, et affiche le résultat même si elle a fini entre-temps : propositions gardées dans Recettes jusqu'à Enregistrer ou Écarter, recette adaptée rouverte, menu et vérification déjà enregistrés.
 - **v12.2** : recherche web approfondie (réglage « Recherche » : rapide 1 site, approfondie 4 sites, très approfondie 20 sites). Le plugin fouille plusieurs sites préférés tirés au hasard, lit plus de recettes qu'il n'en faut (une par site, sans les copies d'un site à l'autre), puis garde pour l'IA les plus proches de la demande, sans ce que tu n'aimes pas et pas trop compliquées. Bouton « Ajouter les sites conseillés » (22 sites de recettes).
 - **v12.1** : Recettes → « Exporter » / « Importer » : ton carnet (recettes de l'IA, du web, perso, assemblages composés, avis sur les recettes de base) passe d'un Jeedom à l'autre dans un fichier .json. À l'import, une recette déjà présente (même nom) n'est pas doublée : elle reçoit seulement ton avis, ta note et ton commentaire s'il n'y en avait pas ; les assemblages retrouvent leurs éléments.
 - **v12.0** : une seule IA, le plugin Agent Ollama. Abonnement Claude (programme Claude Code, connexion, jeton), clé API Anthropic, « autre IA » et l'ancien relais agentia retirés : plus de dépendances à installer. À la mise à jour, le jeton, la clé et le dossier de connexion Claude sont effacés. Les règles du régime, les vérifications et l'agent repas restent dans le plugin ; ils envoient leurs demandes à Agent Ollama.

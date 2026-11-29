@@ -412,7 +412,7 @@ class repasGen {
                 }
                 $estAss = ($r['type'] ?? '') == 'assemblage';
                 if ($r['origine'] != 'base' && $r['origine'] != 'auto') {
-                    $score += 3; // tes recettes (Claude, à la main) passent devant celles fournies avec le plugin
+                    $score += 3; // tes recettes (IA, web, à la main) passent devant celles fournies avec le plugin
                 }
                 if ($estAss) {
                     // part des repas assemblés (protéine + légumes + féculent) visée dans la semaine

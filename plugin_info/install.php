@@ -5,6 +5,7 @@ require_once dirname(__FILE__) . '/../core/class/repas.class.php';
 function repas_install() {
     repas::installDb();
     repas::initConfig();
+    repas::goutsDepart();
     repas::ensureEqLogic();
 }
 

@@ -22,19 +22,18 @@ class repas extends eqLogic {
         }
         self::installDb();
         self::initConfig();
-        // v5 : les erreurs techniques (quota…) ne sont plus mémorisées comme recettes écartées
-        // v7 : Open Prices et limite de prix retirés
-        DB::Prepare("DROP TABLE IF EXISTS repas_prix_ref", array(), DB::FETCH_TYPE_ROW);
-        foreach (array('op_actif', 'op_rayon', 'op_maj', 'op_lat', 'op_lon', 'op_nb', 'cout_max_portion') as $k) {
-            config::remove($k, 'repas');
+        foreach (eqLogic::byType('repas') as $eq) {
+            $eq->save(); // commandes manquantes
         }
-        // v9 : une gamelle connaît le soir où elle a été cuisinée (jusqu'à 2 midis par soir)
-        DB::Prepare("UPDATE repas_menu SET source_jour = DATE_SUB(jour, INTERVAL 1 DAY) WHERE reste = 1 AND source_jour IS NULL", array(), DB::FETCH_TYPE_ROW);
-        // v14 : plus d'IA ni de relevé IMAP : réglages, jetons, journal des tokens et commandes retirés
-        self::retirerIA();
-        // v19 : plugin simplifié : plus de tickets, de prix ni de Mealie
-        self::retirerTicketsMealie();
-        // v23 : il n'aime que le cheddar et l'emmental : les autres fromages sont remplacés par de l'emmental (râpé) partout
+        config::save('version_base', self::VERSION_BASE, 'repas');
+        log::add('repas', 'info', 'Base de données du plugin mise à jour (version ' . self::VERSION_BASE . ')');
+    }
+
+    /** Première installation : goûts de départ (il ne mange que le cheddar et l'emmental) */
+    public static function goutsDepart() {
+        if (count(self::gouts())) {
+            return;
+        }
         foreach (array('parmesan', 'mozzarella', 'chèvre', 'reblochon', 'raclette', 'camembert', 'feta', 'comté', 'gruyère', 'roquefort', 'bleu d\'Auvergne',
             'gorgonzola', 'ricotta', 'mascarpone', 'burrata', 'boursin', 'brie', 'munster', 'tomme', 'halloumi', 'pecorino', 'grana padano', 'fromage frais', 'fromage à tartiner') as $f) {
             self::addGout($f, 'naime_pas', 'emmental râpé');
@@ -42,70 +41,11 @@ class repas extends eqLogic {
         foreach (array('cheddar', 'emmental') as $f) {
             self::addGout($f, 'adore');
         }
-        // v22 : légume ajouté pour le plan = poêlée maison de saison (« auto ») au lieu de haricots verts nature
-        if (trim((string) config::byKey('accomp_legume', 'repas', '')) === 'haricots verts') {
-            config::save('accomp_legume', 'auto', 'repas');
-        }
-        // v21 : plus de mcpIA (Claude est appelé par le plugin) : commandes retirées, recettes « mcp » → « claude »
-        DB::Prepare("UPDATE repas_recette SET origine = 'claude' WHERE origine = 'mcp'", array(), DB::FETCH_TYPE_ROW);
-        foreach (eqLogic::byType('repas') as $eq) {
-            foreach (array('mcp_plan', 'mcp_recettes', 'mcp_retour', 'mcp_ajouter_recette', 'mcp_planifier', 'mcp_retirer_recette') as $l) {
-                $cmd = $eq->getCmd(null, $l);
-                if (is_object($cmd)) {
-                    $cmd->remove();
-                }
-            }
-        }
-        // v20 : les recettes hors plan sont adaptées au plan (quantités) au lieu d'être écartées
-        foreach ((array) DB::Prepare("SELECT id FROM repas_recette", array(), DB::FETCH_TYPE_ALL) as $r) {
-            self::adapterRecetteEnBase(intval($r['id']));
-        }
-        // v17 : nouvelles commandes pour les tuiles (ingrédients, prochain repas, apports…)
-        // v18 : commandes pour l'IA via le plugin mcpIA
-        foreach (eqLogic::byType('repas') as $eq) {
-            $eq->save();
-        }
-        config::save('version_base', self::VERSION_BASE, 'repas');
-        log::add('repas', 'info', 'Base de données du plugin mise à jour (version ' . self::VERSION_BASE . ')');
-    }
-
-    /** Nettoyage de tout ce qui servait à l'IA (Claude) et au relevé des mails (IMAP) */
-    /** v19 : tickets de caisse, prix, produits, budget et Mealie retirés (tables, réglages, commandes, recettes Mealie) */
-    public static function retirerTicketsMealie() {
-        try {
-            foreach ((array) DB::Prepare("SELECT id FROM repas_recette WHERE origine = 'mealie'", array(), DB::FETCH_TYPE_ALL) as $r) {
-                self::delRecette(intval($r['id']));
-            }
-        } catch (Exception $e) {
-            log::add('repas', 'warning', 'Suppression des recettes Mealie : ' . $e->getMessage());
-        }
-        foreach (array('repas_ticket', 'repas_prix', 'repas_produit', 'repas_alias', 'repas_candidat') as $t) {
-            DB::Prepare("DROP TABLE IF EXISTS `" . $t . "`", array(), DB::FETCH_TYPE_ROW);
-        }
-        foreach (array('mealie_actif', 'mealie_url', 'mealie_cle', 'mealie_tag', 'mealie_ssl', 'mealie_max', 'mealie_etat', 'mealie_lecture',
-            'drive_actif', 'drive_url', 'drive_cle', 'drive_verrou', 'ticket_jours_stock', 'budget_semaine',
-            'magasin_principal', 'magasin_frais', 'magasin_surgeles', 'magasins_autres') as $k) {
-            config::remove($k, 'repas');
-        }
-        foreach (eqLogic::byType('repas') as $eq) {
-            foreach (array('tickets_a_valider', 'depense_semaine', 'relever_tickets', 'tickets_total', 'total_courses', 'cout_semaine', 'budget_restant') as $l) {
-                $cmd = $eq->getCmd(null, $l);
-                if (is_object($cmd)) {
-                    $cmd->remove();
-                }
-            }
-        }
-        $dir = realpath(__DIR__ . '/../..');
-        foreach (array('/data/tickets', '/resources/venv') as $d) {
-            if ($dir && is_dir($dir . $d)) {
-                shell_exec('rm -rf ' . escapeshellarg($dir . $d));
-            }
-        }
     }
 
     /** v12.0 : l'IA est le plugin Agent Ollama : abonnement Claude, clé API, autre IA et agentia retirés (jeton et connexion effacés) */
     public static function retirerClaude() {
-        foreach (array('claude_mode', 'claude_jeton', 'claude_cle', 'claude_modele', 'ia_url', 'ia_cle', 'ia_modele', 'ia_nom', 'agentia_modele') as $k) {
+        foreach (array('claude_mode', 'claude_jeton', 'claude_cle', 'claude_modele', 'ia_url', 'ia_cle', 'ia_modele', 'ia_nom', 'agentia_modele', 'nuit_reflexion_max') as $k) {
             config::remove($k, 'repas');
         }
         $dir = realpath(__DIR__ . '/../..');
@@ -120,38 +60,6 @@ class repas extends eqLogic {
             log::remove('repas_login');
             log::remove('repas_update');
         } catch (Exception $e) {
-        }
-    }
-
-    public static function retirerIA() {
-        foreach (array('ia_etat' => 'gen_etat', 'ia_rapport' => 'gen_rapport') as $ancien => $nouveau) {
-            $v = config::byKey($ancien, 'repas', '');
-            if ($v !== '' && config::byKey($nouveau, 'repas', '') === '') {
-                config::save($nouveau, $v, 'repas');
-            }
-        }
-        $cles = array('ia_actif', 'ia_mode', 'ia_modele_abo', 'ia_modele', 'ia_budget_tokens', 'ia_cle', 'ia_jeton', 'ia_workspace', 'ia_etat', 'ia_rapport',
-            'note_min', 'requetes_par_nuit', 'couverture_cible', 'heure_preparation', 'jours_preparation', 'mealie_max',
-            'mail_actif', 'mail_serveur', 'mail_user', 'mail_pass', 'mail_dossier');
-        foreach (array('marmiton', '750g', 'cuisineaz', 'journaldesfemmes', 'ptitchef', 'cuisineactuelle', 'hellofresh', 'jow', 'quitoque') as $site) {
-            $cles[] = 'site_' . $site;
-        }
-        foreach ($cles as $k) {
-            config::remove($k, 'repas');
-        }
-        DB::Prepare("DROP TABLE IF EXISTS repas_ia_log", array(), DB::FETCH_TYPE_ROW);
-        foreach (eqLogic::byType('repas') as $eq) {
-            foreach (array('preparation', 'lancer_preparation') as $l) {
-                $cmd = $eq->getCmd(null, $l);
-                if (is_object($cmd)) {
-                    $cmd->remove();
-                }
-            }
-        }
-        // data/claude_home est gardé : il sert au programme Claude Code (v7.3)
-        $venv = realpath(__DIR__ . '/../..') . '/resources/venv';
-        if (is_dir($venv)) {
-            exec('rm -rf ' . escapeshellarg($venv) . ' ' . escapeshellarg(dirname($venv) . '/python'));
         }
     }
 
@@ -367,29 +275,6 @@ class repas extends eqLogic {
             throw new Exception('recettes_base.json illisible');
         }
         $nb = 0;
-        // anciennes versions de recettes de base, remplacées (jamais si déjà cuisinées)
-        foreach (array("Fish and chips au four, petits pois à l'anglaise", "Pizza maison jambon, champignons et mozzarella") as $ancien) {
-            DB::Prepare("DELETE FROM repas_recette WHERE origine = 'base' AND nom = :n AND nb_fait = 0", array('n' => $ancien), DB::FETCH_TYPE_ROW);
-        }
-        // v7.7 / v7.8 : recettes « Claude » revues (légumes verts, IG plus bas, seulement cheddar et emmental) : l'ancienne version est remplacée si elle n'a jamais été cuisinée
-        foreach (array(
-            "Poulet citronné à l'ail, linguines crémeuses au parmesan et brocoli",
-            "Parmigiana d'aubergines au poulet, penne",
-            "Quiche sans pâte au saumon fumé, épinards et fromage ail et fines herbes, quinoa",
-            "Reblochonnade légère au chorizo et à la dinde, champignons et oignons",
-            "Concombres farcis au thon et fromage frais, salade de lentilles tièdes à la ciboulette",
-            "Tarte fine pommes de terre, oignons fondants, camembert et jambon, salade de mâche",
-            "Butternut et pomme rôties au thym, pousses d'épinards, poulet, chèvre et noisettes, boulgour",
-            "Chaussons feuilletés pommes de terre, raclette et dinde fumée, salade verte",
-            "Curry de butternut, poulet et pois chiches aux épices douces",
-            "Butternut et pomme rôties au thym, poulet, chèvre et noisettes, boulgour",
-            "Civet de sanglier à la bourguignonne, champignons et carottes, pommes de terre vapeur",
-            "Tajine de poulet fondant, pommes de terre, carottes, olives violettes et citron confit",
-            "Fondue d'endives crémeuse à la moutarde, saucisse fumée et dinde, pommes de terre",
-            "Concombres farcis au thon et fromage frais, pommes de terre tièdes à la ciboulette",
-            "Quiche sans pâte au saumon fumé, épinards et fromage ail et fines herbes, grenailles rôties") as $ancien) {
-            DB::Prepare("DELETE FROM repas_recette WHERE origine = 'claude' AND nom = :n AND nb_fait = 0", array('n' => $ancien), DB::FETCH_TYPE_ROW);
-        }
         $connues = config::byKey('base_connues', 'repas', array());
         $connues = is_array($connues) ? $connues : array();
         foreach ($data as $r) {
@@ -695,13 +580,6 @@ class repas extends eqLogic {
     }
 
     public static function initConfig() {
-        foreach (array('midi', 'soir') as $m) {
-            // v11 : l'équipement Agenda remplace les commandes choisies une par une
-            foreach (array('auj', 'dem', 0, 1, 2, 3, 4, 5, 6) as $k) {
-                config::remove('agenda_cmd_' . $m . '_' . $k, 'repas');
-            }
-        }
-        config::remove('agenda', 'repas'); // « Mon agenda » retiré du plugin (v10.6) : il deviendra un plugin à part
         if (config::byKey('plan', 'repas', '') === '') {
             config::save('plan', json_encode(self::defaultPlan(), JSON_UNESCAPED_UNICODE), 'repas');
         }
@@ -710,7 +588,7 @@ class repas extends eqLogic {
         }
         $defauts = array(
             'garde_parite' => 'paire', 'garde_actif' => 1, 'enfant_coef' => 0.7,
-            'base_actives' => 1, 'salade_seuil' => 20, 'salade_mois' => '5,6,7,8,9', 'salade_temp_cmd' => '', 'accomp_legume' => 'auto', 'ia_json' => 1, 'ia_sans_reflexion' => 1, 'nuit_actif' => 0, 'nuit_menu' => 1, 'menu_agent' => 1, 'agent_tours' => 20, 'nuit_heure' => 2, 'nuit_frequence' => 'veille', 'nuit_nb' => 3, 'nuit_reflexion' => 1, 'nuit_delai' => 3600, 'nuit_reflexion_max' => 2500, 'ollamaagent_ctx' => 16384, 'web_actif' => 0, 'web_nb' => 3, 'web_profondeur' => 4, 'ia_compact' => 1, 'ia_fidelite' => 'fidele', 'accomp_feculent' => 'riz', 'ig_bas_soir' => 1,
+            'base_actives' => 1, 'salade_seuil' => 20, 'salade_mois' => '5,6,7,8,9', 'salade_temp_cmd' => '', 'accomp_legume' => 'auto', 'ia_json' => 1, 'ia_sans_reflexion' => 1, 'nuit_actif' => 0, 'nuit_menu' => 1, 'menu_agent' => 1, 'agent_tours' => 20, 'nuit_heure' => 2, 'nuit_frequence' => 'veille', 'nuit_nb' => 3, 'nuit_reflexion' => 1, 'nuit_delai' => 3600, 'ollamaagent_ctx' => 16384, 'web_actif' => 0, 'web_nb' => 3, 'web_profondeur' => 4, 'ia_compact' => 1, 'ia_fidelite' => 'fidele', 'accomp_feculent' => 'riz', 'ig_bas_soir' => 1,
             'jour_generation' => 5, 'heure_generation' => 8,
             'generation_auto' => 1, 'pct_favoris' => 50, 'pct_assemblages' => 60, 'ecart_semaines' => 3,
             'travail_actif' => 1, 'travail_j1' => 1, 'travail_j2' => 1, 'travail_j3' => 1, 'travail_j4' => 1, 'travail_j5' => 1, 'travail_j6' => 0, 'travail_j7' => 0, 'soirs_plaisir' => 3, 'gamelle_max' => 2,
@@ -938,7 +816,7 @@ class repas extends eqLogic {
         return array('q' => null, 'u' => '', 'n' => $line, 'c' => self::categorieIngredient($line));
     }
 
-    /** Ligne d'ingrédient telle que Mealie ou un site l'écrit (« ½ sachet(s) Coriandre », « 2 càs Lait de coco ») -> {q, u, n, c} */
+    /** Ligne d'ingrédient telle qu'un site l'écrit (« ½ sachet(s) Coriandre », « 2 càs Lait de coco ») -> {q, u, n, c} */
     public static function analyserLigne($line) {
         $l = trim(preg_replace('/\s+/u', ' ', (string) $line));
         if ($l === '') {
@@ -1038,18 +916,6 @@ class repas extends eqLogic {
         }
         $n = mb_strtolower(mb_substr($n, 0, 1)) . mb_substr($n, 1);
         return array('q' => $q !== null ? round($q, 2) : null, 'u' => $u, 'n' => $n, 'c' => self::categorieIngredient($n));
-    }
-
-    /** Nombre de portions d'une recette (« 4 », « 4 personnes », 4.0) ; 1 si inconnu */
-    public static function nbPortions($v) {
-        if (is_numeric($v)) {
-            $p = floatval($v);
-        } elseif (preg_match('/(\d+(?:[.,]\d+)?)/', (string) $v, $m)) {
-            $p = floatval(str_replace(',', '.', $m[1]));
-        } else {
-            $p = 1;
-        }
-        return ($p >= 1 && $p <= 16) ? $p : 1;
     }
 
     /** Durée en minutes (« PT1H30M », « 45 min », « 1 h 15 ») ; null si illisible */
@@ -1759,16 +1625,6 @@ class repas extends eqLogic {
         return $out;
     }
 
-    /** Conformité d'une recette : vide si elle respecte le plan (après ajustement) à au moins un moment où elle est prévue */
-    public static function conformite($r) {
-        $e = self::ecartsParMoment($r);
-        $m = ($r['moment'] ?? 'tous') == 'soir' ? 'soir' : 'midi';
-        if (count($e['midi']) == 0 || count($e['soir']) == 0) {
-            return array();
-        }
-        return $e[$m];
-    }
-
     /** Remplaçants automatiques par famille, du plus passe-partout au moins */
     public static $_substituts = array(
         'l' => array('haricots verts', 'courgette', 'carotte', 'brocoli', 'épinards', 'poireau', 'chou-fleur', 'tomate', 'poivron', 'champignons de Paris'),
@@ -1818,12 +1674,6 @@ class repas extends eqLogic {
         return $r === null ? (string) $texte : $r;
     }
 
-    /**
-     * Aliments « je n'aime pas » d'une recette : remplacés par le remplaçant choisi, sinon par un équivalent de la même famille
-     * (légume par légume, féculent par féculent…), quantité convertie. S'il est au cœur du plat (dans son nom) sans
-     * remplaçant choisi, la recette reste signalée et n'est pas proposée.
-     * Renvoie array(ingrédients, remplacements, alertes, nom, étapes).
-     */
     /** Légumes reconnus dans le nom d'un mélange tout prêt (« poêlée de haricots verts » → haricots verts) */
     private static $_legumesNommes = array('haricots verts', 'champignons', 'brocoli', 'chou-fleur', 'épinards', 'courgette', 'carottes',
         'poivron', 'petits pois', 'aubergine', 'potiron', 'butternut', 'patate douce', 'poireau', 'céleri', 'navet', 'panais', 'pommes de terre');
@@ -1931,6 +1781,12 @@ class repas extends eqLogic {
         return array($out, $subs, array_values(array_unique($notes)));
     }
 
+    /**
+     * Aliments « je n'aime pas » d'une recette : remplacés par le remplaçant choisi, sinon par un équivalent de la même famille
+     * (légume par légume, féculent par féculent…), quantité convertie. S'il est au cœur du plat (dans son nom) sans
+     * remplaçant choisi, la recette reste signalée et n'est pas proposée.
+     * Renvoie array(ingrédients, remplacements, alertes, nom, étapes).
+     */
     public static function substituer($r, $gouts) {
         $ings = array_values((array) ($r['ingredients'] ?? array()));
         $nom = (string) ($r['nom'] ?? '');
@@ -2210,10 +2066,6 @@ class repas extends eqLogic {
         $note = max(0, min(5, intval($note)));
         DB::Prepare("UPDATE repas_recette SET note = :n WHERE id = :id", array('n' => $note, 'id' => intval($id)), DB::FETCH_TYPE_ROW);
     }
-
-    /** Recettes utilisables pour un moment : validées, pas refusées, sans aliment « je n'aime pas », règles midi/soir */
-    /** Poisson et fruits de mer */
-    public static $_poissons = array('poisson_blanc', 'poisson_gras', 'fruits_de_mer');
 
     /** Jours fériés en France métropolitaine (année donnée) */
     public static function feries($annee) {
@@ -3093,10 +2945,10 @@ class repas extends eqLogic {
             'demain' => self::jourNutri($d, $byId),
             'semaine' => $sem = self::semaine($offset, $byId),
             'courses' => repasCourses::liste($sem['debut']),
-            'rayons' => repasCourses::$_rayons,
             'claude' => self::etatClaude(),
             'courses_ia' => (function () { $c = config::byKey('courses_ia', 'repas', ''); return is_array($c) ? $c : json_decode((string) $c, true); })(),
             'courses_alias' => repasCourses::alias(),
+            'taches_ia' => repasClaude::tachesEnCours(),
             'verifications' => repasClaude::verifications(),
             'propositions_nuit' => repasClaude::propositionsNuit(),
             'menu_ia' => repasClaude::menuIA(),

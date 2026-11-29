@@ -198,15 +198,7 @@ try {
             }
             $fin($txt);
 
-        /* ---- Claude ---- */
-        case 'claudeTester':
-            @session_write_close(); // l'appel peut durer : ne bloque pas les autres pages de Jeedom
-            ajax::success(repasClaude::tester());
-
-        case 'claudeVerifier':
-            @session_write_close();
-            ajax::success(repasClaude::verifier(init('id')));
-
+        /* ---- IA (plugin Agent Ollama) ---- */
         case 'setMomentRecette':
             $m = init('moment');
             if (!in_array($m, array('midi', 'soir', 'tous'), true)) {
@@ -243,9 +235,6 @@ try {
         case 'nuitMaintenant':
             ajax::success(repasClaude::nuitMaintenant());
 
-        case 'nuitEnvie':
-            ajax::success(repasClaude::envieNuit());
-
         case 'webTester':
             if (init('url') !== '') {
                 config::save('web_url', init('url'), 'repas');
@@ -258,23 +247,6 @@ try {
             ajax::success('OK : ' . implode(' · ', array_map(function ($x) {
                 return $x['titre'] . ' (' . parse_url($x['url'], PHP_URL_HOST) . ', ' . count($x['ingredients']) . ' ingrédients)';
             }, $w)));
-
-        case 'claudeProposer':
-            @session_write_close();
-            ajax::success(repasClaude::proposer(init('envie'), init('nb', 3), init('moment', 'tous')));
-
-        case 'claudeAdapter':
-            @session_write_close();
-            $r = $jsonParam('recette');
-            $ings = array();
-            foreach (preg_split('/\r?\n/', (string) ($r['ingredients_txt'] ?? '')) as $l) {
-                $p = repas::parseIngredient($l);
-                if ($p !== null) {
-                    $ings[] = $p;
-                }
-            }
-            $r['ingredients'] = $ings;
-            ajax::success(repasClaude::adapter($r, init('demande')));
 
         case 'viderMenus':
             $fin(repas::viderMenus(init('debut', ''), init('fin', '')));

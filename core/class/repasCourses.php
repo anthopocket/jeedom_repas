@@ -3,7 +3,6 @@
 
 class repasCourses {
 
-    public static $_rayons = array('Fruits et légumes', 'Boucherie volaille', 'Poissonnerie', 'Crèmerie', 'Boulangerie', 'Épicerie', 'Surgelés', 'Autres');
     /** Mots qui font d'un ingrédient un autre produit que l'aliment frais (« coulis de tomate » n'est pas « tomates ») */
     private static $_transformes = array('coulis', 'concasse', 'concassee', 'pelee', 'concentre', 'boite', 'conserve', 'puree', 'pulpe', 'sauce',
         'seche', 'sechee', 'confit', 'confite', 'jus', 'soupe', 'veloute', 'surgele', 'surgelee', 'rape', 'rapee', 'poudre', 'creme de', 'compote');
