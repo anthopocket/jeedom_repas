@@ -21,6 +21,7 @@ class repasAssemblage {
         'proteine' => 'Protéine',
         'legume' => 'Légumes',
         'feculent' => 'Féculent',
+        'sauce' => 'Sauce',
         'assemblage' => 'Assemblage',
     );
 
@@ -45,7 +46,7 @@ class repasAssemblage {
 
     /** Ce qui compose un repas : le reste du carnet, ce sont des éléments à assembler */
     public static function estRepas($r) {
-        return !in_array($r['type'] ?? 'plat', array('proteine', 'legume', 'feculent'), true);
+        return !in_array($r['type'] ?? 'plat', array('proteine', 'legume', 'feculent', 'sauce'), true);
     }
 
     public static function estElement($r) {
@@ -66,12 +67,26 @@ class repasAssemblage {
         return self::$_proches[$k] ?? 0;
     }
 
-    /** Ingrédients, nom, étapes… d'un assemblage, à partir de ses trois éléments (recettes décodées) */
-    public static function construire($p, $l, $f) {
+    /** Poids d'une portion de sauce (g), d'après ses ingrédients */
+    public static function poidsSauce($s) {
+        $g = 0;
+        foreach ((array) ($s['ingredients'] ?? array()) as $i) {
+            $x = isset($i['q']) && $i['q'] !== null ? repas::grammes($i['q'], (string) ($i['u'] ?? ''), (string) $i['n']) : null;
+            $g += $x !== null ? $x : 0;
+        }
+        return max(20, round($g / 5) * 5);
+    }
+
+    /**
+     * Ingrédients, nom, étapes… d'un assemblage, à partir de ses éléments (recettes décodées).
+     * v12.5 : une sauce du carnet en plus, facultative ; elle reste une seule ligne (« Sauce tomate basilic maison 120 g »),
+     * détaillée en ingrédients bruts au moment de servir (courses, apports) : modifier la sauce change tous ses repas.
+     */
+    public static function construire($p, $l, $f, $s = null) {
         $min1 = function ($s) {
             return mb_strtolower(mb_substr($s, 0, 1)) . mb_substr($s, 1);
         };
-        $nom = $p['nom'] . ' + ' . $min1($l['nom']) . ' + ' . $min1($f['nom']);
+        $nom = $p['nom'] . ' + ' . $min1($l['nom']) . ' + ' . $min1($f['nom']) . ($s !== null ? ', ' . $min1($s['nom']) : '');
         $ings = array();
         $place = array();
         foreach (array($p, $l, $f) as $x) {
@@ -85,6 +100,9 @@ class repasAssemblage {
                 $place[$cle] = count($ings);
                 $ings[] = array('q' => $i['q'] ?? null, 'u' => $u, 'n' => $i['n'], 'c' => $i['c'] ?? repas::categorieIngredient($i['n']));
             }
+        }
+        if ($s !== null) {
+            $ings[] = array('q' => self::poidsSauce($s), 'u' => 'g', 'n' => $s['nom'], 'c' => 'a');
         }
         $etapes = array();
         foreach (array($p, $l, $f) as $x) {
@@ -106,8 +124,19 @@ class repasAssemblage {
             'etapes' => "Les trois éléments se préparent en même temps.\n\n" . implode("\n\n", $etapes),
             'gamelle' => (intval($p['gamelle'] ?? 1) && intval($l['gamelle'] ?? 1) && intval($f['gamelle'] ?? 1)) ? 1 : 0,
             'famille' => ($p['famille'] ?? '') ?: (($l['famille'] ?? '') ?: 'neutre'),
-            'composants' => intval($p['id']) . '-' . intval($l['id']) . '-' . intval($f['id']),
+            'composants' => intval($p['id']) . '-' . intval($l['id']) . '-' . intval($f['id']) . ($s !== null ? '-' . intval($s['id']) : ''),
         );
+    }
+
+    /** Élément déjà en sauce (crème, coco, tomate, marinade au yaourt, laqué…) : pas besoin d'en ajouter une */
+    public static function dejaEnSauce($x) {
+        $t = repas::norm(($x['etapes'] ?? '') . ' ' . implode(' ', array_column((array) ($x['ingredients'] ?? array()), 'n')));
+        return (bool) preg_match('/\b(sauce|creme|lait de coco|coulis|concasse|passata|yaourt|fromage blanc|bechamel|pesto|teriyaki|laque|nappe|napper|mijote|curry|tomates? pelee|jus de cuisson|deglace)\b/', $t);
+    }
+
+    /** Une sauce rend-elle ce repas meilleur ? Oui si ni la protéine ni les légumes n'en ont déjà une */
+    public static function aBesoinDeSauce($p, $l) {
+        return !self::dejaEnSauce($p) && !self::dejaEnSauce($l);
     }
 
     private static function utilisable($r) {
@@ -119,7 +148,7 @@ class repasAssemblage {
         if ($recettes === null) {
             $recettes = repas::recettes();
         }
-        $out = array('proteine' => array(), 'legume' => array(), 'feculent' => array());
+        $out = array('proteine' => array(), 'legume' => array(), 'feculent' => array(), 'sauce' => array());
         foreach ($recettes as $r) {
             if (isset($out[$r['type'] ?? '']) && self::utilisable($r)) {
                 $out[$r['type']][intval($r['id'])] = $r;
@@ -198,8 +227,21 @@ class repasAssemblage {
                             $choix[] = array($fSoir, 'soir');
                         }
                     }
+                    // sauce du carnet qui va avec, quand elle rend le repas meilleur (protéine et légumes sans sauce)
+                    $sauce = null;
+                    if (count($el['sauce']) && self::aBesoinDeSauce($p, $l)) {
+                        $ss = array();
+                        foreach ($el['sauce'] as $sc) {
+                            $a = min(self::affinite($p['famille'] ?? '', $sc['famille'] ?? ''), self::affinite($l['famille'] ?? '', $sc['famille'] ?? ''));
+                            if ($a >= 2) {
+                                $ss[] = array($score($sc, $a), $sc);
+                            }
+                        }
+                        usort($ss, function ($a, $b) { return $b[0] <=> $a[0]; });
+                        $sauce = count($ss) ? $ss[0][1] : null;
+                    }
                     foreach ($choix as $c) {
-                        $a = self::construire($p, $l, $c[0]);
+                        $a = self::construire($p, $l, $c[0], $sauce);
                         if (!$a['possible']) {
                             continue;
                         }
@@ -243,17 +285,24 @@ class repasAssemblage {
     }
 
     /** Assemblage choisi à la main (gardé même s'il n'est plus proposé par la génération) */
-    public static function composer($idP, $idL, $idF, $strict = false) {
+    public static function composer($idP, $idL, $idF, $strict = false, $idS = 0) {
         $p = repas::recette($idP);
         $l = repas::recette($idL);
         $f = repas::recette($idF);
+        $s = intval($idS) > 0 ? repas::recette($idS) : null;
         if ($p === null || $l === null || $f === null || ($p['type'] ?? '') != 'proteine' || ($l['type'] ?? '') != 'legume' || ($f['type'] ?? '') != 'feculent') {
             throw new Exception('Choisis une protéine, un légume et un féculent du carnet');
+        }
+        if (intval($idS) > 0 && ($s === null || ($s['type'] ?? '') != 'sauce')) {
+            throw new Exception('Cette sauce n\'est pas dans le carnet');
+        }
+        if ($strict && $s !== null && (self::affinite($p['famille'], $s['famille']) == 0 || self::affinite($l['famille'], $s['famille']) == 0)) {
+            throw new Exception('Cette sauce ne va pas avec ces éléments (' . ($s['famille'] ?: 'neutre') . ')');
         }
         if ($strict && (self::affinite($p['famille'], $l['famille']) == 0 || self::affinite($p['famille'], $f['famille']) == 0 || self::affinite($l['famille'], $f['famille']) == 0)) {
             throw new Exception('Ces éléments ne sont pas de familles de goût qui vont ensemble (' . ($p['famille'] ?: 'neutre') . ', ' . ($l['famille'] ?: 'neutre') . ', ' . ($f['famille'] ?: 'neutre') . ')');
         }
-        $a = self::construire($p, $l, $f);
+        $a = self::construire($p, $l, $f, $s);
         if (!$a['possible']) {
             throw new Exception('Ces éléments ne se servent pas au même moment (midi / soir)');
         }
@@ -273,17 +322,18 @@ class repasAssemblage {
         $rows = DB::Prepare("SELECT * FROM repas_recette WHERE type = 'assemblage' AND composants IS NOT NULL", array(), DB::FETCH_TYPE_ALL);
         foreach ((array) $rows as $row) {
             $ids = array_map('intval', explode('-', (string) $row['composants']));
-            if (count($ids) != 3 || !in_array($id, $ids, true)) {
+            if (!in_array(count($ids), array(3, 4), true) || !in_array($id, $ids, true)) {
                 continue;
             }
             $p = repas::recette($ids[0]);
             $l = repas::recette($ids[1]);
             $f = repas::recette($ids[2]);
-            if ($p === null || $l === null || $f === null) {
+            $s = isset($ids[3]) ? repas::recette($ids[3]) : null;
+            if ($p === null || $l === null || $f === null || (isset($ids[3]) && $s === null)) {
                 self::retirerSiInutile(intval($row['id']));
                 continue;
             }
-            $a = self::construire($p, $l, $f);
+            $a = self::construire($p, $l, $f, $s);
             self::enregistrer($a, $row);
         }
     }

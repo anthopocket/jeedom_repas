@@ -197,7 +197,7 @@ class repasClaude {
 
     /** Lance une demande (proposer, adapter, verifier, tester) en arrière-plan ; renvoie son identifiant */
     public static function lancer($action, $params) {
-        if (!in_array($action, array('proposer', 'adapter', 'verifier', 'tester', 'semaine', 'nuit', 'courses'), true)) {
+        if (!in_array($action, array('proposer', 'adapter', 'verifier', 'tester', 'semaine', 'nuit', 'courses', 'sauces'), true)) {
             throw new Exception('Demande inconnue');
         }
         list($ok, $raison) = self::etat();
@@ -247,6 +247,9 @@ class repasClaude {
                     break;
                 case 'courses':
                     $res = repasCourses::ameliorerIA(repas::semaine(intval($p['offset'] ?? 0))['debut']);
+                    break;
+                case 'sauces':
+                    $res = self::relierSauces(intval($p['max'] ?? 8));
                     break;
                 case 'nuit':
                     $res = self::travailNuit($p);
@@ -693,6 +696,162 @@ class repasClaude {
         log::add('repas', 'info', 'Travail de la nuit lancé (' . self::nom() . ') : ' . ($menu ? 'menu de la semaine' : '') . ($menu && $prop ? ' + ' : '') . ($prop ? 'propositions' : ''));
     }
 
+    /* ---------------- v12.5 : recettes reliées aux sauces maison ---------------- */
+
+    /** Recettes reliées à une sauce par l'IA : id => array(sauce, date) ; l'ancienne version est gardée pour « Délier » */
+    public static function saucesLiees() {
+        $l = config::byKey('sauces_liees', 'repas', array());
+        return is_array($l) ? $l : (json_decode((string) $l, true) ?: array());
+    }
+
+    /**
+     * L'IA relit les recettes une à une (au plus $max par passage) : si l'une fait elle-même une sauce proche d'une de tes sauces maison,
+     * les lignes de cette sauce sont remplacées par ta sauce (une ligne), et les étapes disent de l'ajouter.
+     * Le plugin vérifie : pas de viande, de féculent ni de légume du plat retirés, quantité de sauce raisonnable.
+     */
+    public static function relierSauces($max = 8) {
+        $sauces = repas::sauces();
+        if (!count($sauces)) {
+            throw new Exception('Aucune sauce dans le carnet : ajoute-en (Recettes → Sorte : Sauce) ou réimporte les recettes de base');
+        }
+        $vues = config::byKey('sauces_vues', 'repas', array());
+        $vues = is_array($vues) ? $vues : array();
+        $liees = self::saucesLiees();
+        $liste = array();
+        foreach ($sauces as $s) {
+            $liste[] = '- ' . $s['nom'] . ' (' . ($s['famille'] ?: 'neutre') . ', ' . $s['poids'] . ' g) : ' . implode(', ', array_column($s['ingredients'], 'n'));
+        }
+        $faits = array();
+        $lus = 0;
+        $restant = 0;
+        foreach (repas::recettes() as $r) {
+            if (!in_array($r['type'] ?? 'plat', array('plat', 'proteine', 'legume'), true) || ($r['origine'] ?? '') === 'auto'
+                || in_array(intval($r['id']), $vues, true) || isset($liees[$r['id']])) {
+                continue;
+            }
+            $aSauce = false;
+            foreach ($r['ingredients'] as $i) {
+                if (repas::sauceDe($i['n']) !== null) {
+                    $aSauce = true; // déjà une sauce du carnet (ou une toute prête qu'elle remplace)
+                }
+            }
+            if ($aSauce) {
+                $vues[] = intval($r['id']);
+                continue; // déjà une de tes sauces
+            }
+            if ($lus >= $max) {
+                $restant++;
+                continue;
+            }
+            $lus++;
+            self::progres(array('phase' => 'lecture', 'texte' => 'Sauces : ' . $r['nom'] . ' (' . $lus . '/' . $max . ')…'));
+            $lignes = array();
+            foreach ($r['ingredients'] as $k => $i) {
+                $lignes[] = ($k + 1) . '. ' . trim(repas::texteQuantite($i) . ' ' . $i['n']);
+            }
+            $prompt = "SES SAUCES MAISON :\n" . implode("\n", $liste) . "\n\nRECETTE : " . $r['nom'] . "\nIngrédients :\n" . implode("\n", $lignes)
+                . "\nÉtapes :\n" . $r['etapes'] . "\n\n"
+                . "1) Si cette recette prépare elle-même une sauce qui a le même goût qu'une de ses sauces maison (même base, mêmes épices) : "
+                . "donne le nom EXACT de la sauce maison, les numéros des lignes d'ingrédients qui servent SEULEMENT à faire cette sauce "
+                . "(jamais la viande ou le poisson, les légumes du plat, le féculent, ni l'huile de cuisson de la viande), "
+                . "et réécris les étapes en remplaçant la préparation de la sauce par « ajoute la <nom de la sauce> (préparée à l'avance ou pendant la cuisson) ».\n"
+                . "2) Si la recette n'a PAS de sauce et serait nettement meilleure avec une (viande ou poisson grillé, rôti, poêlé, vapeur, en papillote, légumes vapeur) : "
+                . "donne la sauce maison qui va le mieux, \"lignes\":[] et les étapes avec « sers avec la <nom de la sauce> » à la fin.\n"
+                . "3) Sinon (sauce d'un autre goût, plat déjà en sauce, gratin, soupe, salade assaisonnée, plat qui n'en a pas besoin) : {\"sauce\":null}.\n"
+                . "Réponds seulement en JSON : {\"sauce\":\"<nom exact>\",\"lignes\":[3,4,5],\"etapes\":\"…\"}";
+            try {
+                $d = self::json(self::appeler($prompt, null, true));
+            } catch (Exception $e) {
+                log::add('repas', 'warning', 'Sauces : « ' . $r['nom'] . ' » non relue (' . $e->getMessage() . ')');
+                continue;
+            }
+            $vues[] = intval($r['id']);
+            $nomS = trim((string) ($d['sauce'] ?? ''));
+            $sc = $nomS !== '' ? ($sauces[repas::norm($nomS)] ?? null) : null;
+            if ($sc === null) {
+                continue;
+            }
+            // garde-fous du plugin
+            $idx = array_values(array_unique(array_filter(array_map('intval', (array) ($d['lignes'] ?? array())), function ($k) use ($r) {
+                return $k >= 1 && $k <= count($r['ingredients']);
+            })));
+            $ajout = !count($idx);
+            if ($ajout && ($r['type'] ?? 'plat') != 'plat') {
+                continue; // élément : la sauce s'ajoute dans l'assemblage, pas dans l'élément
+            }
+            if ($ajout && repasAssemblage::dejaEnSauce($r)) {
+                log::add('repas', 'info', 'Sauces : « ' . $r['nom'] . ' » a déjà une sauce, rien d\'ajouté');
+                continue;
+            }
+            if (count($idx) > 0.6 * count($r['ingredients'])) {
+                continue;
+            }
+            $g = 0;
+            $ok = true;
+            foreach ($idx as $k) {
+                $i = $r['ingredients'][$k - 1];
+                $gi = $i['q'] !== null ? repas::grammes($i['q'], (string) $i['u'], $i['n']) : null;
+                $c = $i['c'] ?? repas::categorieIngredient($i['n']);
+                if (in_array($c, array('p', 'f'), true) && ($gi === null || $gi > 15)) $ok = false;
+                if ($c == 'l' && !repas::estAromate($i['n']) && !preg_match('/tomate|coulis|concass|passata|concombre/', repas::norm($i['n'])) && ($gi === null || $gi > 40)) $ok = false;
+                $g += $gi !== null ? $gi : 0;
+            }
+            if (!$ok) {
+                log::add('repas', 'info', 'Sauces : « ' . $r['nom'] . ' » laissée telle quelle (l\'IA retirait un ingrédient principal du plat)');
+                continue;
+            }
+            if ($g > 0 && $g < 0.4 * $sc['poids']) {
+                log::add('repas', 'info', 'Sauces : « ' . $r['nom'] . ' » laissée telle quelle (trop peu de sauce dans la recette : ' . round($g) . ' g)');
+                continue;
+            }
+            $q = $g > 0 ? max($sc['poids'] * 0.5, min($sc['poids'] * 2.5, $g)) : $sc['poids'];
+            $q = max(20, round($q / 5) * 5);
+            $ings = array();
+            foreach ($r['ingredients'] as $k => $i) {
+                if (!in_array($k + 1, $idx, true)) $ings[] = $i;
+            }
+            $ings[] = array('q' => $q, 'u' => 'g', 'n' => $sc['nom'], 'c' => 'a');
+            // toujours dans le plan après la sauce ?
+            $planAvant = repas::horsPlan(array('moment' => $r['moment'], 'ingredients' => $r['ingredients']));
+            if (!$planAvant && repas::horsPlan(array('moment' => $r['moment'], 'ingredients' => repas::substituer(array('ingredients' => $ings), array())[0]))) {
+                log::add('repas', 'info', 'Sauces : « ' . $r['nom'] . ' » laissée telle quelle (avec la ' . $sc['nom'] . ', elle sortirait du plan)');
+                continue;
+            }
+            $etapes = trim((string) ($d['etapes'] ?? ''));
+            if (mb_strlen($etapes) < 40) {
+                $etapes = trim($r['etapes']) . "\n" . ($ajout ? 'Sers avec ta « ' : 'Sauce : prends ta « ') . $sc['nom'] . " » (" . $q . " g).";
+            }
+            $avant = DB::Prepare("SELECT ingredients, etapes FROM repas_recette WHERE id = :id", array('id' => $r['id']), DB::FETCH_TYPE_ROW);
+            DB::Prepare("UPDATE repas_recette SET ingredients = :i, etapes = :e WHERE id = :id",
+                array('i' => json_encode(repas::normaliserIngs($ings), JSON_UNESCAPED_UNICODE), 'e' => $etapes, 'id' => $r['id']), DB::FETCH_TYPE_ROW);
+            $liees[$r['id']] = array('sauce' => $sc['nom'], 'date' => date('Y-m-d'), 'avant' => $avant);
+            config::save('sauces_liees', $liees, 'repas');
+            repasAssemblage::rafraichir(intval($r['id']));
+            $faits[] = $r['nom'] . ($ajout ? ' + ' : ' → ') . $sc['nom'];
+            log::add('repas', 'info', 'Sauces : « ' . $r['nom'] . ' » ' . ($ajout ? 'servie avec' : 'prend maintenant') . ' ta « ' . $sc['nom'] . ' » (' . $q . ' g' . ($ajout ? '' : ' ; lignes retirées : ' . implode(', ', $idx)) . ')');
+        }
+        config::save('sauces_vues', array_values(array_unique($vues)), 'repas');
+        $txt = count($faits) ? count($faits) . ' recette(s) avec tes sauces (→ remplace sa sauce, + sauce ajoutée) : ' . implode(' ; ', $faits) : 'aucune recette à changer';
+        if ($restant > 0) {
+            $txt .= ' (' . $restant . ' recette(s) restent à relire : relance, ou la nuit s\'en charge)';
+        }
+        return array('txt' => $txt, 'faits' => $faits, 'restant' => $restant);
+    }
+
+    /** Remet une recette comme avant sa liaison à une sauce */
+    public static function delierSauce($id) {
+        $liees = self::saucesLiees();
+        $l = $liees[$id] ?? null;
+        if ($l === null || !is_array($l['avant'] ?? null)) {
+            throw new Exception('Cette recette n\'a pas été reliée à une sauce');
+        }
+        DB::Prepare("UPDATE repas_recette SET ingredients = :i, etapes = :e WHERE id = :id",
+            array('i' => $l['avant']['ingredients'], 'e' => $l['avant']['etapes'], 'id' => intval($id)), DB::FETCH_TYPE_ROW);
+        unset($liees[$id]);
+        config::save('sauces_liees', $liees, 'repas');
+        repasAssemblage::rafraichir(intval($id));
+    }
+
     /** v11.7 : après un menu fait par l'IA ou l'agent, l'IA relit la liste de courses (doublons) */
     public static function relireCourses($offset, &$res) {
         try {
@@ -735,8 +894,18 @@ class repasClaude {
                 $erreurs[] = 'propositions : ' . $e->getMessage();
             }
         }
+        // v12.5 : quelques recettes reliées à tes sauces maison chaque nuit, jusqu'à ce que tout le carnet soit relu
+        if (count(repas::sauces())) {
+            try {
+                $sc = self::relierSauces(4);
+                if (count($sc['faits'])) $res['sauces'] = $sc['txt'];
+            } catch (Exception $e) {
+                log::add('repas', 'warning', 'Sauces de la nuit : ' . $e->getMessage());
+            }
+        }
         $bilan = array();
         if (isset($res['menu'])) $bilan[] = $res['menu']['txt'];
+        if (isset($res['sauces'])) $bilan[] = $res['sauces'];
         if (isset($res['propositions'])) $bilan[] = $res['propositions'] . ' recette(s) proposée(s), à voir dans Recettes';
         if (count($erreurs)) $bilan[] = 'Échec ' . implode(' ; ', $erreurs) . (!empty($p['menu']) && !isset($res['menu']) ? ' — semaine calculée par le plugin' : '');
         repasGen::setEtat('Cette nuit (' . self::nom() . ') : ' . implode(' · ', $bilan));
@@ -1146,7 +1315,25 @@ class repasClaude {
             $plan = preg_replace('/\nALIMENTS AUTORISÉS\n.*?(?=\n[A-ZÉ][A-ZÉ ]{4,}\n|\nGOÛTS|$)/su', "\n", $plan);
             $plan = preg_replace('/\nASSAISONNEMENTS CONSEILLÉS\n.*?(?=\n[A-ZÉ][A-ZÉ ]{4,}\n|\nGOÛTS|$)/su', "\n", $plan);
         }
-        return "RÉGIME ALIMENTAIRE À RESPECTER\n" . self::regime() . "\n\n" . trim($plan) . "\n" . repasMemoire::texte();
+        return "RÉGIME ALIMENTAIRE À RESPECTER\n" . self::regime() . "\n\n" . trim($plan) . "\n" . self::consigneSauces() . repasMemoire::texte();
+    }
+
+    /** v12.5 : ses sauces maison ; une recette qui a une sauce prend l'une d'elles (une ligne, son nom exact, sa quantité en g) */
+    public static function consigneSauces() {
+        $s = repas::sauces();
+        if (!count($s)) {
+            return '';
+        }
+        $l = array();
+        foreach ($s as $x) {
+            $l[] = $x['nom'] . ' (' . $x['poids'] . ' g)';
+        }
+        return "\nSES SAUCES MAISON (déjà dans son carnet) : " . implode(' ; ', $l) . ".\n"
+            . "SAUCE : si la recette (ou la recette d'origine trouvée sur le web) a une sauce, remplace-la par la sauce maison au goût le plus proche. "
+            . "Si le plat n'a pas de sauce mais serait sec ou fade sans (viande ou poisson grillé, rôti, poêlé, à la vapeur ou en papillote, légumes vapeur, féculent nature), "
+            . "ajoute la sauce maison qui va le mieux avec. Un plat déjà en sauce (mijoté, curry, gratin, plat en sauce tomate) n'en prend pas une deuxième. "
+            . "Pour une sauce maison : une seule ligne d'ingrédient avec son nom EXACT et sa quantité en g (la portion indiquée), sans réécrire sa recette ni ses ingrédients, "
+            . "et dans les étapes « ajoute la <nom de la sauce> ». Garde la sauce d'origine (allégée) seulement si aucune sauce maison n'a ce goût.\n";
     }
 
     private static function formatRecette() {
@@ -1177,6 +1364,9 @@ class repasClaude {
                 . "L'oignon, l'échalote et l'ail ne comptent pas dans les 150 g.",
             'feculent' => "un FÉCULENT seul, en accompagnement : 85 g de féculent cru pour 1 portion (riz complet, quinoa, boulgour, lentilles, pâtes complètes… IG bas de préférence), "
                 . "parfumé (herbes, épices, bouillon), sans matière grasse ou presque. Pas de viande ni de légumes (sauf herbes et aromates).",
+            'sauce' => "une SAUCE maison et légère, pour 1 portion (40 à 120 g), à servir sur une protéine, des légumes ou des pâtes : "
+                . "base tomate, yaourt, fromage blanc, lait, bouillon ou crème légère, au plus 1 cc de matière grasse, sans produit tout prêt. "
+                . "Pas de viande, de poisson ni de féculent. Elle se garde 3 à 4 jours au frigo : dis-le dans les étapes si elle se congèle.",
         );
         return $quoi[$type] . "\nIl sera associé à d'autres éléments de la même famille de goût : indique-la dans \"famille\" (" . $fam . ").\n"
             . "Format (JSON) : {\"nom\":\"…\",\"famille\":\"…\",\"moment\":\"tous|midi|soir\",\"proteine\":\"…\",\"temps\":20,\"gamelle\":true,"
@@ -1186,7 +1376,7 @@ class repasClaude {
 
     public static function proposer($envie, $nb = 3, $moment = 'tous', $type = 'plat') {
         $nb = max(1, min(5, intval($nb)));
-        $type = in_array($type, array('proteine', 'legume', 'feculent'), true) ? $type : 'plat';
+        $type = in_array($type, array('proteine', 'legume', 'feculent', 'sauce'), true) ? $type : 'plat';
         self::$typeDemande = $type;
         self::$bruts = array();
         $moment = in_array($moment, array('midi', 'soir', 'tous'), true) ? $moment : 'tous';
@@ -1253,7 +1443,7 @@ class repasClaude {
                     . " en restant FIDÈLE au plat d'origine : même nom de plat, mêmes ingrédients principaux (protéine, légumes, féculent), "
                     . "mêmes épices et aromates (ne remplace jamais une épice par une autre : une poudre de colombo reste de la poudre de colombo, un ras-el-hanout reste un ras-el-hanout), "
                     . "même technique et même ordre de cuisson.\n"
-                    . "Ne change QUE ce que le régime impose : 1 portion aux quantités du plan ; matière grasse ramenée à la quantité du plan ; "
+                    . "Ne change QUE ce que le régime impose (et la sauce, voir SAUCE plus haut) : 1 portion aux quantités du plan ; matière grasse ramenée à la quantité du plan ; "
                     . "aliments qu'il n'aime pas (remplaçant indiqué) ; fromages non autorisés (cheddar ou emmental à la place) ; le soir, féculent à IG bas. "
                     . "Le midi, garde le féculent d'origine (ne remplace pas des pommes de terre par du quinoa ou du boulgour) dans la quantité du plan ; "
                     . "une purée de pommes de terre devient un écrasé moitié pommes de terre, moitié chou-fleur ou haricots blancs, comme le demande le régime.\n"
@@ -1269,7 +1459,7 @@ class repasClaude {
                     . "Mets dans \"source\" l'adresse de la recette dont tu t'es le plus inspiré.\n";
             }
         }
-        $noms0 = array('proteine' => 'protéine(s)', 'legume' => 'accompagnement(s) de légumes', 'feculent' => 'féculent(s)');
+        $noms0 = array('proteine' => 'protéine(s)', 'legume' => 'accompagnement(s) de légumes', 'feculent' => 'féculent(s)', 'sauce' => 'sauce(s)');
         $demande = $type != 'plat'
             ? "Propose " . $nb . " " . $noms0[$type] . " gourmand(s) et varié(s)" . ($envie !== '' ? ", selon sa demande : « " . $envie . " »" : '')
                 . ($lien !== '' ? " en reprenant la partie correspondante de la recette d'origine ci-dessus" : '') . ". Chacun est " . self::consigneElement($type)
@@ -1332,7 +1522,7 @@ class repasClaude {
      * Claude garde tes changements, réécrit les étapes et rééquilibre le reste pour rester dans le plan.
      */
     public static function adapter($r, $demande = '') {
-        self::$typeDemande = in_array($r['type'] ?? '', array('proteine', 'legume', 'feculent'), true) ? $r['type'] : 'plat';
+        self::$typeDemande = in_array($r['type'] ?? '', array('proteine', 'legume', 'feculent', 'sauce'), true) ? $r['type'] : 'plat';
         $lignes = array();
         foreach ((array) ($r['ingredients'] ?? array()) as $i) {
             $lignes[] = trim(repas::texteQuantite($i) . ' ' . $i['n']);
@@ -1644,6 +1834,20 @@ class repasClaude {
             $x['famille'] = isset(repasAssemblage::$_familles[$r['famille'] ?? '']) ? $r['famille'] : 'neutre';
             // ce qui n'appartient pas à l'élément (viande dans des légumes, féculent avec une protéine…) est retiré
             $t = $x['type'];
+            if ($t == 'sauce') {
+                $ings = array_values(array_filter($ings, function ($i) {
+                    return !in_array($i['c'], array('p', 'f'), true) || repas::grammes($i['q'], (string) $i['u'], $i['n']) <= 15; // maïzena, farine pour lier
+                }));
+                if (count($ings) < 2) {
+                    return null;
+                }
+                $x['ingredients'] = $ings;
+                $x['plaisir'] = 0;
+                $x['proteine'] = 'autre';
+                $x['moment'] = 'tous';
+                $x['ecarts'] = array();
+                return $x;
+            }
             $ings = array_values(array_filter($ings, function ($i) use ($t) {
                 $c = $i['c'];
                 if ($t == 'legume') return !in_array($c, array('p', 'f'), true);

@@ -110,7 +110,7 @@ try {
 
         case 'composer':
             // assemblage choisi à la main (protéine + légumes + féculent), éventuellement placé au menu
-            $id = repasAssemblage::composer(init('p'), init('l'), init('f'));
+            $id = repasAssemblage::composer(init('p'), init('l'), init('f'), false, init('s', 0));
             if (init('jour') !== '' && init('moment') !== '') {
                 repas::setMenu(init('jour'), init('moment'), $id);
             }
@@ -250,6 +250,10 @@ try {
 
         case 'viderMenus':
             $fin(repas::viderMenus(init('debut', ''), init('fin', '')));
+
+        case 'delierSauce':
+            repasClaude::delierSauce(intval(init('id')));
+            $fin();
 
         case 'exporterRecettes':
             ajax::success(repas::exporterRecettes());

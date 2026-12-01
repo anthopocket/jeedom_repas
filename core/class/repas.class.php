@@ -277,11 +277,12 @@ class repas extends eqLogic {
         $nb = 0;
         $connues = config::byKey('base_connues', 'repas', array());
         $connues = is_array($connues) ? $connues : array();
+        $liees = repasClaude::saucesLiees();
         foreach ($data as $r) {
             $exist = DB::Prepare("SELECT id, origine FROM repas_recette WHERE nom = :n", array('n' => $r['nom']), DB::FETCH_TYPE_ROW);
             if (is_array($exist) && count($exist) > 0) {
-                // recette de base déjà là : on met à jour les étapes (cuissons détaillées)
-                if ($exist['origine'] == 'base') {
+                // recette de base déjà là : on met à jour les étapes (cuissons détaillées), sauf si elle a été reliée à une sauce maison
+                if ($exist['origine'] == 'base' && !isset($liees[$exist['id']])) {
                     DB::Prepare("UPDATE repas_recette SET etapes = :e, temps = :t, gamelle = :g, plaisir = :p, type = :ty, famille = :fa WHERE id = :id",
                         array('e' => $r['etapes'], 't' => $r['temps'], 'g' => isset($r['gamelle']) && !$r['gamelle'] ? 0 : 1, 'p' => !empty($r['plaisir']) ? 1 : 0,
                             'ty' => $r['type'] ?? 'plat', 'fa' => $r['famille'] ?? null, 'id' => $exist['id']), DB::FETCH_TYPE_ROW);
@@ -362,7 +363,7 @@ class repas extends eqLogic {
                 'origine' => (string) ($r['origine'] ?? 'manuel'),
                 'gamelle' => isset($r['gamelle']) && !$r['gamelle'] ? 0 : 1,
                 'plaisir' => !empty($r['plaisir']) ? 1 : 0,
-                'type' => in_array($r['type'] ?? '', array('proteine', 'legume', 'feculent'), true) ? $r['type'] : 'plat',
+                'type' => in_array($r['type'] ?? '', array('proteine', 'legume', 'feculent', 'sauce'), true) ? $r['type'] : 'plat',
                 'famille' => isset(repasAssemblage::$_familles[$r['famille'] ?? '']) ? $r['famille'] : null,
             ),
             DB::FETCH_TYPE_ROW
@@ -1695,6 +1696,18 @@ class repas extends eqLogic {
             $g = $q !== null ? self::grammes($q, $u, $n) : null;
             $rempl = null; // liste de [quantité en g ou null, unité, nom]
             $note = '';
+            // v12.5 : une sauce du carnet (ou une sauce toute prête qu'elle remplace) : ses ingrédients bruts, à la quantité de la ligne
+            $sc = self::$_dansSauce ? null : self::sauceDe($n);
+            if ($sc !== null) {
+                $k = $g !== null ? $g / max(1, $sc['poids']) : 1;
+                foreach ($sc['ingredients'] as $x) {
+                    $qq = ($x['q'] ?? null) !== null ? self::arrondi(floatval($x['q']) * $k, (string) $x['u'], $x['n']) : null;
+                    $out[] = array('q' => $qq, 'u' => $qq !== null ? (string) $x['u'] : '', 'n' => $x['n'], 'c' => $x['c'] ?? self::categorieIngredient($x['n']), 'maison' => $sc['nom']);
+                }
+                $subs[] = self::norm($n) !== self::norm($sc['nom']) ? $n . ' → ta « ' . $sc['nom'] . ' »' : '🥫 ' . $sc['nom'] . ' (ta recette)';
+                $notes[] = $sc['nom'] . ' (recette du carnet) : ' . preg_replace('/\s*\n+\s*/u', ' ', trim($sc['etapes']));
+                continue;
+            }
             // poêlée, mélange, julienne, jardinière, wok de légumes, légumes surgelés / pour couscous / cuisinés
             if (preg_match('/\b(poelee|poele|melange|julienne|jardiniere|wok|tajine|legume (surgele|cuisine|pour|du soleil|grille|vapeur|a l|a soupe|soupe)|ratatouille (en boite|cuisinee|surgelee|toute prete)|ratatouille$)/', $nn)
                 && preg_match('/legume|ratatouille|jardiniere|julienne|poelee|haricot|champignon|brocoli|courgette|carotte/', $nn)
@@ -1787,8 +1800,84 @@ class repas extends eqLogic {
      * remplaçant choisi, la recette reste signalée et n'est pas proposée.
      * Renvoie array(ingrédients, remplacements, alertes, nom, étapes).
      */
+    /* ---------------- v12.5 : sauces du carnet ---------------- */
+
+    private static $_sauces = null;
+    private static $_dansSauce = false;
+
+    // sauces toutes prêtes → sauce maison du carnet qui la remplace (si elle y est)
+    private static $_saucesPretes = array(
+        'sauce tomate' => 'Sauce tomate basilic maison', 'sauce tomate cuisinee' => 'Sauce tomate basilic maison', 'sauce tomate basilic' => 'Sauce tomate basilic maison',
+        'sauce napolitaine' => 'Sauce tomate basilic maison', 'sauce arrabbiata' => 'Sauce tomate basilic maison', 'sauce provencale' => 'Sauce provençale',
+        'pesto' => 'Pesto basilic léger', 'pesto vert' => 'Pesto basilic léger', 'pesto au basilic' => 'Pesto basilic léger', 'pesto basilic' => 'Pesto basilic léger',
+        'bechamel' => 'Béchamel légère', 'sauce bechamel' => 'Béchamel légère', 'sauce blanche' => 'Fromage blanc aux herbes',
+        'sauce barbecue' => 'Sauce barbecue maison', 'sauce bbq' => 'Sauce barbecue maison', 'sauce teriyaki' => 'Sauce teriyaki maison',
+        'sauce aigre douce' => 'Sauce aigre-douce maison', 'sauce curry' => 'Sauce curry coco légère', 'sauce au curry' => 'Sauce curry coco légère',
+        'tzatziki' => 'Sauce yaourt-menthe', 'sauce yaourt' => 'Sauce yaourt-menthe', 'sauce au yaourt' => 'Sauce yaourt-menthe',
+        'sauce au poivre' => 'Sauce crème légère au poivre', 'sauce poivre' => 'Sauce crème légère au poivre', 'sauce moutarde' => "Sauce moutarde à l'ancienne",
+        'sauce a la moutarde' => "Sauce moutarde à l'ancienne", 'sauce cheddar' => 'Sauce cheddar légère', 'sauce fromagere' => 'Sauce cheddar légère',
+        'chimichurri' => 'Chimichurri', 'chermoula' => 'Chermoula', 'sauce tandoori' => 'Sauce yaourt tandoori',
+    );
+
+    /** Sauces du carnet : nom, ingrédients pour 1 portion, poids de la portion, étapes */
+    public static function sauces() {
+        if (self::$_sauces === null) {
+            self::$_sauces = array();
+            foreach ((array) DB::Prepare("SELECT id, nom, ingredients, etapes, famille, moment FROM repas_recette WHERE type = 'sauce' AND statut = 'valide' AND avis >= 0", array(), DB::FETCH_TYPE_ALL) as $r) {
+                $ings = json_decode((string) $r['ingredients'], true);
+                $r['ingredients'] = is_array($ings) ? $ings : array();
+                $r['poids'] = repasAssemblage::poidsSauce($r);
+                self::$_sauces[self::norm($r['nom'])] = $r;
+            }
+        }
+        return self::$_sauces;
+    }
+
+    public static function oublierSauces() {
+        self::$_sauces = null;
+    }
+
+    /** La sauce du carnet qu'une ligne d'ingrédient désigne, ou null */
+    public static function sauceDe($nom) {
+        $s = self::sauces();
+        if (!count($s)) {
+            return null;
+        }
+        $n = self::norm(preg_replace('/\s*\(.*\)\s*/', ' ', (string) $nom));
+        if (isset($s[$n])) {
+            return $s[$n];
+        }
+        $n2 = trim(preg_replace('/\b(maison|toute prete|en bocal|du commerce|industrielle|nature|legere?|allegee?)\b/', ' ', $n));
+        $n2 = trim(preg_replace('/\s+/', ' ', $n2));
+        foreach (array($n2, self::singulier($n2)) as $k) {
+            if (isset(self::$_saucesPretes[$k])) {
+                $cible = self::norm(self::$_saucesPretes[$k]);
+                return $s[$cible] ?? null;
+            }
+        }
+        $appris = config::byKey('sauces_alias', 'repas', array());
+        $appris = is_array($appris) ? $appris : (json_decode((string) $appris, true) ?: array());
+        if (isset($appris[$n]) && isset($s[self::norm($appris[$n])])) {
+            return $s[self::norm($appris[$n])];
+        }
+        return null;
+    }
+
     public static function substituer($r, $gouts) {
         $ings = array_values((array) ($r['ingredients'] ?? array()));
+        // une sauce n'est pas détaillée dans elle-même
+        if (($r['type'] ?? '') == 'sauce') {
+            self::$_dansSauce = true;
+            try {
+                return self::substituerFin($r, $gouts, $ings);
+            } finally {
+                self::$_dansSauce = false;
+            }
+        }
+        return self::substituerFin($r, $gouts, $ings);
+    }
+
+    private static function substituerFin($r, $gouts, $ings) {
         $nom = (string) ($r['nom'] ?? '');
         $etapes = (string) ($r['etapes'] ?? '');
         // tout fait maison : pas de poêlée ni de purée toute prête
@@ -2019,7 +2108,7 @@ class repas extends eqLogic {
             'note' => $note !== '' ? max(0, min(5, intval($note))) : null,
             'gamelle' => (!isset($r['gamelle']) || !empty($r['gamelle'])) ? 1 : 0,
             'plaisir' => !empty($r['plaisir']) ? 1 : 0,
-            'type' => in_array($r['type'] ?? '', array('proteine', 'legume', 'feculent'), true) ? $r['type'] : 'plat',
+            'type' => in_array($r['type'] ?? '', array('proteine', 'legume', 'feculent', 'sauce'), true) ? $r['type'] : 'plat',
             'famille' => isset(repasAssemblage::$_familles[$r['famille'] ?? '']) ? $r['famille'] : null,
         );
         if ($v['type'] != 'plat') {
@@ -2052,6 +2141,7 @@ class repas extends eqLogic {
     }
 
     public static function delRecette($id) {
+        self::oublierSauces();
         repasAssemblage::elementSupprime($id);
         DB::Prepare("UPDATE repas_menu SET recette_id = NULL WHERE recette_id = :id AND mange = 0", array('id' => intval($id)), DB::FETCH_TYPE_ROW);
         DB::Prepare("DELETE FROM repas_recette WHERE id = :id", array('id' => intval($id)), DB::FETCH_TYPE_ROW);
@@ -2949,6 +3039,7 @@ class repas extends eqLogic {
             'courses_ia' => (function () { $c = config::byKey('courses_ia', 'repas', ''); return is_array($c) ? $c : json_decode((string) $c, true); })(),
             'courses_alias' => repasCourses::alias(),
             'taches_ia' => repasClaude::tachesEnCours(),
+            'sauces_liees' => array_map(function ($l) { return $l['sauce']; }, repasClaude::saucesLiees()),
             'verifications' => repasClaude::verifications(),
             'propositions_nuit' => repasClaude::propositionsNuit(),
             'menu_ia' => repasClaude::menuIA(),

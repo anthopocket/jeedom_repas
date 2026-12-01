@@ -25,10 +25,10 @@ class repasAgent {
     public static function outils() {
         return array(
             'lire_frigo' => array('args' => '{}', 'quoi' => "ce qu'il y a au frigo, au congélateur et au placard, avec ce qui périme bientôt et les restes"),
-            'chercher_recettes' => array('args' => '{"moment":"midi|soir","sorte":"plat|assemblage|proteine|legume|feculent","texte":"mot à chercher","proteine":"volaille|poisson_blanc|…"}',
-                'quoi' => "recettes du carnet permises (tous les champs sont facultatifs) ; 20 au plus. « proteine », « legume », « feculent » : éléments à assembler avec l'outil assembler"),
+            'chercher_recettes' => array('args' => '{"moment":"midi|soir","sorte":"plat|assemblage|proteine|legume|feculent|sauce","texte":"mot à chercher","proteine":"volaille|poisson_blanc|…"}',
+                'quoi' => "recettes du carnet permises (tous les champs sont facultatifs) ; 20 au plus. « proteine », « legume », « feculent », « sauce » : éléments à assembler avec l'outil assembler"),
             'voir_recette' => array('args' => '{"id":12}', 'quoi' => "ingrédients d'une recette"),
-            'assembler' => array('args' => '{"proteine":3,"legume":7,"feculent":9}', 'quoi' => "crée un repas assemblé à partir de 3 éléments du carnet et renvoie son numéro (à utiliser ensuite dans le menu)"),
+            'assembler' => array('args' => '{"proteine":3,"legume":7,"feculent":9,"sauce":12}', 'quoi' => "crée un repas assemblé à partir de 3 éléments du carnet, plus une sauce du carnet (\"sauce\" facultatif) quand la protéine et les légumes n'en ont pas déjà une et que le repas serait sec ou fade sans, et renvoie son numéro (à utiliser ensuite dans le menu). Une même sauce sur 2 repas de la semaine se cuisine une seule fois"),
             'verifier_menu' => array('args' => '{"menu":[{"repas":"R1","id":12}]}', 'quoi' => "vérifie des choix par rapport au plan et aux règles de la semaine, sans rien enregistrer"),
             'enregistrer_menu' => array('args' => '{"menu":[{"repas":"R1","id":12,"pourquoi":"raison courte"}]}', 'quoi' => "enregistre les choix valides (les autres repas gardent le calcul du plugin) et prépare la liste de courses"),
             'noter' => array('args' => '{"texte":"ce qu\'il faut retenir sur lui","preuve":"d\'où tu le tires"}', 'quoi' => "ajoute une note à ta mémoire (" . repasMemoire::MAX . " au plus)"),
@@ -137,7 +137,7 @@ class repasAgent {
                 return self::nomCourt($r) . ' (' . $r['moment'] . ($r['temps'] ? ', ' . $r['temps'] . ' min' : '') . ') : ' . implode(' ; ', $ings);
 
             case 'assembler':
-                $id = repasAssemblage::composer($a['proteine'] ?? 0, $a['legume'] ?? 0, $a['feculent'] ?? 0, true);
+                $id = repasAssemblage::composer($a['proteine'] ?? 0, $a['legume'] ?? 0, $a['feculent'] ?? 0, true, $a['sauce'] ?? 0);
                 $r = repas::recette($id);
                 self::$c['parId'][$id] = $r;
                 return 'Repas assemblé ' . self::nomCourt($r) . ' (moment : ' . $r['moment'] . ', ' . (repasGen::gamelleAuto($r) ? 'transportable' : 'pas en gamelle') . ').';
@@ -181,7 +181,7 @@ class repasAgent {
         $sorte = (string) ($a['sorte'] ?? '');
         $texte = repas::norm(trim((string) ($a['texte'] ?? '')));
         $prot = (string) ($a['proteine'] ?? '');
-        $elements = in_array($sorte, array('proteine', 'legume', 'feculent'), true);
+        $elements = in_array($sorte, array('proteine', 'legume', 'feculent', 'sauce'), true);
         $pool = $elements ? array_values(repasAssemblage::elements(array_values($c['parId']))[$sorte])
             : ($moment ? repas::recettesCompatibles($moment, array_values($c['parId']), true) : array_values(array_filter($c['parId'], function ($r) {
                 return repasAssemblage::estRepas($r) && $r['statut'] == 'valide' && intval($r['avis']) >= 0 && count($r['alertes']) == 0;

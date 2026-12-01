@@ -66,7 +66,7 @@
     })
   }
   /** Demande à l'IA en tâche de fond : lancée, puis suivie toutes les 3 s (une IA locale peut mettre plusieurs minutes) */
-  var QUOI = { proposer: 'Propositions de recettes', adapter: 'Adaptation de la recette', verifier: 'Vérification de la recette', tester: 'Test', semaine: 'Menu de la semaine', courses: 'Relecture des courses' }
+  var QUOI = { proposer: 'Propositions de recettes', adapter: 'Adaptation de la recette', verifier: 'Vérification de la recette', tester: 'Test', semaine: 'Menu de la semaine', courses: 'Relecture des courses', sauces: 'Recettes reliées aux sauces' }
   var PHASES = {
     attente: ['hourglass-start', 'Démarrage…'],
     web: ['search', 'Cherche des recettes sur le web…'],
@@ -208,9 +208,9 @@
     return jours[x.getDay()] + ' ' + x.getDate() + ' ' + mois[x.getMonth()]
   }
   var ORIGINES = { claude: 'IA', base: 'Base', ia: 'Web', manuel: 'Perso', auto: 'Assemblé' }
-  var ELEMENTS = ['proteine', 'legume', 'feculent']
+  var ELEMENTS = ['proteine', 'legume', 'feculent', 'sauce']
   function estElement(r) { return ELEMENTS.indexOf(r.type) >= 0 }
-  var TYPE_ICONE = { plat: '🍽', proteine: '🍗', legume: '🥦', feculent: '🍚', assemblage: '🧩' }
+  var TYPE_ICONE = { plat: '🍽', proteine: '🍗', legume: '🥦', feculent: '🍚', sauce: '🥫', assemblage: '🧩' }
   function badgeType(r) {
     var t = r.type || 'plat'
     if (t === 'plat') return ''
@@ -496,7 +496,7 @@
       return true
     }
     var de = function (t) { return S.data.recettes.filter(function (r) { return r.type === t && ok(r) }) }
-    var P = de('proteine'), L = de('legume'), F = de('feculent')
+    var P = de('proteine'), L = de('legume'), F = de('feculent'), SA = de('sauce')
     var p = P.filter(function (r) { return r.id == c.p })[0]
     var l = L.filter(function (r) { return r.id == c.l })[0]
     var tri = function (liste, fams) {
@@ -518,6 +518,7 @@
     h += sel('p', P, c.p, '🍗 Protéine…')
     h += sel('l', p ? tri(L, [p.famille]) : L, c.l, '🥦 Légumes…')
     h += sel('f', p && l ? tri(F, [p.famille, l.famille]) : F, c.f, '🍚 Féculent…')
+    if (SA.length) h += sel('s', p && l ? tri(SA, [p.famille, l.famille]) : SA, c.s, '🥫 Sans sauce (ou choisis-en une)…')
     h += '</div><div class="rp-small">★ = même famille de goût · les plus adaptés sont en haut' + (m === 'soir' ? ' (féculents à IG bas d\'abord pour le soir)' : '') + '. Les quantités sont celles du plan.</div>'
     h += '<div class="rp-row"><button class="rp-btn acc" data-act="servirComposition"' + (c.p && c.l && c.f ? '' : ' disabled') + '><i class="fas fa-check"></i> Mettre au menu</button><button class="rp-btn" data-act="annulerComposition">Annuler</button></div>'
     return h + '</div>'
@@ -744,7 +745,7 @@
     h += '<div class="rp-lbl">Nom</div><input class="rp-full" data-f="nom" value="' + esc(e.nom || '') + '" placeholder="Poulet citron, riz et courgettes">'
     var te = e.type || 'plat'
     h += '<div class="rp-row">'
-    h += '<div><div class="rp-lbl">Sorte</div><select data-f="type">' + ['plat', 'proteine', 'legume', 'feculent'].map(function (k) { return '<option value="' + k + '"' + (te === k ? ' selected' : '') + '>' + TYPE_ICONE[k] + ' ' + esc((S.data.types || {})[k] || k) + '</option>' }).join('') + '</select></div>'
+    h += '<div><div class="rp-lbl">Sorte</div><select data-f="type">' + ['plat', 'proteine', 'legume', 'feculent', 'sauce'].map(function (k) { return '<option value="' + k + '"' + (te === k ? ' selected' : '') + '>' + TYPE_ICONE[k] + ' ' + esc((S.data.types || {})[k] || k) + '</option>' }).join('') + '</select></div>'
     h += '<div><div class="rp-lbl">Famille de goût</div><select data-f="famille"><option value="">—</option>' + Object.keys(S.data.familles || {}).map(function (k) { return '<option value="' + k + '"' + (e.famille === k ? ' selected' : '') + '>' + esc(S.data.familles[k]) + '</option>' }).join('') + '</select></div>'
     h += '</div><div class="rp-small">Protéine, légumes ou féculent seuls sont des éléments : le plugin les assemble en repas (même famille de goût), avec les quantités du plan (150 g de protéine, 150 g de légumes, 85 g de féculent cru par portion).</div>'
     h += '<div class="rp-row">'
@@ -784,7 +785,7 @@
     h += '<div class="rp-row" id="rp-proposer"><input class="rp-grow" data-f="envie" value="' + esc(S.envie || '') + '" placeholder="Plats crémeux au poulet, poisson pour le soir… ou colle le lien d\'une recette (Marmiton…)" style="min-width:200px">'
     h += '<select data-f="nb">' + [1, 2, 3, 4, 5].map(function (n) { return '<option' + (n === 3 ? ' selected' : '') + '>' + n + '</option>' }).join('') + '</select>'
     h += '<select data-f="moment"><option value="tous">Midi ou soir</option><option value="midi">Midi</option><option value="soir">Soir</option></select>'
-    h += '<select data-f="type">' + [['plat', '🍽 Plats complets'], ['proteine', '🍗 Protéines'], ['legume', '🥦 Légumes'], ['feculent', '🍚 Féculents']].map(function (o) { return '<option value="' + o[0] + '"' + ((S.typeProp || 'plat') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>' }).join('') + '</select>'
+    h += '<select data-f="type">' + [['plat', '🍽 Plats complets'], ['proteine', '🍗 Protéines'], ['legume', '🥦 Légumes'], ['feculent', '🍚 Féculents'], ['sauce', '🥫 Sauces']].map(function (o) { return '<option value="' + o[0] + '"' + ((S.typeProp || 'plat') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>' }).join('') + '</select>'
     h += '<button class="rp-btn acc" data-act="proposerIA"' + (S.iaEnCours ? ' disabled' : '') + '>' + (S.iaEnCours ? '<i class="fas fa-spinner fa-spin"></i> ' + esc(IA()) + ' cherche…' : '<i class="fas fa-lightbulb"></i> Proposer') + '</button></div>'
     h += '<div class="rp-small">' + esc(IA()) + ' écrit des recettes gourmandes adaptées au plan. Tu peux les modifier (quantités, ingrédients) et lui demander de les adapter avant de les enregistrer.</div>'
     ;(S.propositions || []).forEach(function (p, k) {
@@ -826,8 +827,9 @@
     h += '<div class="rp-row" style="margin:0 0 10px">'
     h += '<input class="rp-grow" data-chg="filtre" placeholder="Rechercher une recette" value="' + esc(S.filtre) + '">'
     h += '<select data-chg="filtreAvis">' + [['toutes', 'Toutes'], ['aimees', 'Aimées ♥'], ['plaisir', 'Plaisir 🎉'], ['gamelle', 'En gamelle 🥡'], ['claude', 'Écrites par l\'IA'], ['refusees', 'Refusées']].map(function (o) { return '<option value="' + o[0] + '"' + (S.filtreAvis === o[0] ? ' selected' : '') + '>' + o[1] + '</option>' }).join('') + '</select>'
-    h += '<select data-chg="filtreType">' + [['tous', 'Plats et éléments'], ['plat', '🍽 Plats complets'], ['proteine', '🍗 Protéines'], ['legume', '🥦 Légumes'], ['feculent', '🍚 Féculents'], ['assemblage', '🧩 Assemblages']].map(function (o) { return '<option value="' + o[0] + '"' + (S.filtreType === o[0] ? ' selected' : '') + '>' + o[1] + '</option>' }).join('') + '</select>'
+    h += '<select data-chg="filtreType">' + [['tous', 'Plats et éléments'], ['plat', '🍽 Plats complets'], ['proteine', '🍗 Protéines'], ['legume', '🥦 Légumes'], ['feculent', '🍚 Féculents'], ['sauce', '🥫 Sauces'], ['assemblage', '🧩 Assemblages']].map(function (o) { return '<option value="' + o[0] + '"' + (S.filtreType === o[0] ? ' selected' : '') + '>' + o[1] + '</option>' }).join('') + '</select>'
     h += '<button class="rp-btn acc" data-act="newRecette"><i class="fas fa-plus"></i> Nouvelle recette</button>'
+    if ((S.data.claude || {}).ok) h += '<button class="rp-btn" data-act="relierSauces" title="L\'IA relit tes recettes : une sauce faite dans la recette devient ta sauce maison au même goût, et un plat sec ou fade (grillé, vapeur) reçoit la sauce qui va le mieux"><i class="fas fa-tint"></i> Relier aux sauces</button>'
     h += '<button class="rp-btn" data-act="exporterRecettes" title="Télécharger ton carnet (pour l\'ajouter sur un autre Jeedom)"><i class="fas fa-file-export"></i> Exporter</button>'
     h += '<button class="rp-btn" data-act="importerRecettes" title="Ajouter un carnet exporté : les recettes déjà présentes ne sont pas doublées"><i class="fas fa-file-import"></i> Importer</button>'
     h += '<input type="file" id="rp-import" accept=".json,application/json" style="display:none"></div>'
@@ -859,6 +861,8 @@
       h += '<div class="rp-lbl">' + badgeType(r) + '<span class="rp-badge' + '' + '">' + (ORIGINES[r.origine] || 'Perso') + '</span> ' + (el && r.type !== 'proteine' ? '' : esc(S.data.proteines[r.proteine] || '')) + ' · ' + MOMENTS[r.moment] + (r.temps ? ' · ' + r.temps + ' min' : '') + ' · faite ' + r.nb_fait + ' fois' + (r.derniere_date ? ' (dernière : ' + dateFr(r.derniere_date) + ')' : '') + '</div>'
       if (r.alertes.length) h += '<div class="rp-row">' + r.alertes.map(function (x) { return '<span class="rp-badge bad">' + esc(x) + '</span>' }).join('') + '</div>'
       if (r.subs && r.subs.length) h += '<div class="rp-row">' + subsBadge(r) + '</div>'
+      var liee = (S.data.sauces_liees || {})[r.id]
+      if (liee) h += '<div class="rp-row"><span class="rp-badge">🥫 Sauce maison : ' + esc(liee) + '</span><button class="rp-btn sm" data-act="delierSauce" data-id="' + r.id + '" title="Remettre la recette comme avant (sa propre sauce)"><i class="fas fa-undo"></i> Délier</button></div>'
       if (!el && r.ecarts && r.ecarts.length) h += '<div class="rp-row"><span class="rp-badge bad" title="Même après l\'ajustement automatique des quantités, cette recette ne respecte pas le plan : elle n\'est pas proposée. Modifie les ingrédients.">Hors plan diététicienne : ' + esc(r.ecarts.join(', ')) + '</span></div>'
       var rid = parseInt(r.id, 10)
       if (S.voirPlan === rid) h += vVersionPlan(S.plan && S.plan.id === rid ? S.plan : null)
@@ -1088,7 +1092,7 @@
       case 'delRecette': confirmer('Supprimer cette recette ?', function () { act('delRecette', { id: id }) }); break
       case 'servirComposition':
         var cp = S.composer
-        api('composer', { p: cp.p, l: cp.l, f: cp.f, jour: cp.jour, moment: cp.moment }).then(function () { S.composer = null; alerte('Repas composé et mis au menu', 'success'); return load() })
+        api('composer', { p: cp.p, l: cp.l, f: cp.f, s: cp.s || 0, jour: cp.jour, moment: cp.moment }).then(function () { S.composer = null; alerte('Repas composé et mis au menu', 'success'); return load() })
         break
       case 'annulerComposition': S.composer = null; render(); break
       case 'memoireAdd':
@@ -1152,6 +1156,11 @@
         ac.semaine = S.data.semaine.debut
         act('ajouterCourse', ac); break
       case 'importBase': act('importRecettesBase', {}); break
+      case 'relierSauces':
+        b.disabled = true
+        apiIA('sauces', { max: 8 }).then(function (r) { alerte(r.txt, 'success'); return load() }, function () { b.disabled = false })
+        break
+      case 'delierSauce': act('delierSauce', { id: id }); break
       case 'exporterRecettes':
         api('exporterRecettes', {}).then(function (d) {
           var blob = new Blob([JSON.stringify(d, null, 1)], { type: 'application/json' })
