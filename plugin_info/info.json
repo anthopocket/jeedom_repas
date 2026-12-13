@@ -2,7 +2,7 @@
     "id": "repas",
     "name": "Repas",
     "description": {
-        "fr_FR": "Repas selon le plan de la diététicienne : menu de la semaine, calories du jour, liste de courses, recettes. L'IA est le plugin Agent Ollama (Ollama local) : il propose les recettes, compose les menus et relit les courses."
+        "fr_FR": "Repas selon le plan de la diététicienne : menu de la semaine, calories du jour, liste de courses, recettes. L'IA passe par le plugin Majord'IA (agent Repas : Claude ou Ollama selon son Moteur IA) : elle propose les recettes, compose les menus et relit les courses."
     },
     "licence": "AGPL",
     "author": "anthopocket",

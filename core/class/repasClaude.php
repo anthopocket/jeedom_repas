@@ -71,10 +71,25 @@ class repasClaude {
         return $premier;
     }
 
-    /** Nom affiché dans le panneau */
+    /** Nom affiché dans le panneau (v12.6 : avec le moteur réellement utilisé) */
     public static function nom() {
         $eq = self::ollamaAgentEq();
-        return is_object($eq) ? 'Agent Ollama « ' . $eq->getName() . ' »' : 'Agent Ollama';
+        return is_object($eq) ? 'Majord\'IA « ' . $eq->getName() . ' »' : 'Majord\'IA';
+    }
+
+    /** Moteur que Majord'IA utilisera pour l'agent repas : « Claude » ou le modèle Ollama */
+    public static function moteur() {
+        $eq = self::ollamaAgentEq();
+        if (is_object($eq) && class_exists('ollamaAgentClaude') && method_exists('ollamaAgentClaude', 'engineFor')) {
+            try {
+                $e = ollamaAgentClaude::engineFor($eq, '', false);
+                if (($e['engine'] ?? '') == 'claude') {
+                    return 'Claude';
+                }
+            } catch (Throwable $ex) {
+            }
+        }
+        return self::modele();
     }
 
     public static function modele() {
@@ -146,6 +161,12 @@ class repasClaude {
         if ($json) {
             $opt['format'] = 'json';
         }
+        // v12.6 : on donne l'agent à Majord'IA, pour que son « Moteur IA » s'applique (Claude ou Ollama) ;
+        // sans agent, Majord'IA répond toujours par Ollama
+        $eq = self::ollamaAgentEq();
+        if (is_object($eq)) {
+            $opt['agent'] = intval($eq->getId());
+        }
         // l'analyse d'image des caméras passe en premier, si l'agent le permet
         if (is_callable(array('ollamaAgent', 'waitPriority'))) {
             try {
@@ -153,7 +174,7 @@ class repasClaude {
             } catch (Exception $e) {
             }
         }
-        self::progres(array('phase' => $reflexion ? 'reflexion' : 'lecture', 'texte' => self::nom() . ' (' . self::modele() . ')…', 'reflexion' => ''));
+        self::progres(array('phase' => $reflexion ? 'reflexion' : 'lecture', 'texte' => self::nom() . ' (' . self::moteur() . ')…', 'reflexion' => ''));
         $debut = time();
         $r = ollamaAgent::askDirect($prompt, '', self::modele(), '', $opt);
         $r = trim((string) $r);
