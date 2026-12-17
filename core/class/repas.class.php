@@ -3223,6 +3223,12 @@ class repas extends eqLogic {
                 'temps' => $r && $r['temps'] !== null ? intval($r['temps']) : null,
                 'avis' => $r ? intval($r['avis']) : 0,
                 'plaisir' => $r && !empty($r['plaisir']) ? 1 : 0,
+                // v12.7 : entrée et dessert (« En plus » du plan : fruit le midi, laitage le soir) pour la tuile
+                'entree' => $s['entree'] ? (string) ($s['entree']['nom_adapte'] ?? $s['entree']['nom']) : '',
+                'entree_id' => $s['entree'] ? intval($s['entree']['id']) : null,
+                'entree_prevue' => intval($s['entree_prevue']),
+                'entree_etapes' => $s['entree'] ? (string) ((($s['entree']['etapes_adaptees'] ?? '') !== '') ? $s['entree']['etapes_adaptees'] : $s['entree']['etapes']) : '',
+                'dessert' => $r ? trim((string) ($plan[$s['moment']]['extra'] ?? '')) : '',
             );
         }
         $j = date('Y-m-d');
