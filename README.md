@@ -1,4 +1,4 @@
-# Plugin Jeedom « repas » — v12.6
+# Plugin Jeedom « repas » — v12.7
 
 Repas selon le plan de la diététicienne : menu de la semaine, calories du jour, liste de courses et recettes. L'IA est ton plugin Agent Ollama (Ollama local) : il propose et adapte les recettes, compose les menus et relit les courses, depuis le panneau.
 
@@ -47,6 +47,14 @@ Repas selon le plan de la diététicienne : menu de la semaine, calories du jour
 - **Recettes** : recettes de base, ajoutées à la main ou par l'IA (badge « IA »), avec avis, note et « Version diét » (la recette pour 1 portion, midi et soir).
 - **Mes goûts** : « je n'aime pas » (avec remplaçant), « j'adore », temps maximum, matériel, plan de la diététicienne.
 
+## Entrées (v12.7)
+- **Plan diététique → ligne « Entrée »** (page du plugin, midi et soir) : écris par exemple « petite salade ». Rempli = une entrée est ajoutée à chaque repas de ce moment ; vide = pas d'entrée.
+- L'entrée est une recette de la sorte **🥗 Entrée** : 15 entrées légères fournies (salade verte, carottes râpées, céleri rémoulade, betterave-mâche, coleslaw, veloutés…), ou les tiennes (Nouvelle recette → Sorte « Entrée »).
+- **Recettes → « Repérer les entrées »** : liste les recettes du carnet qui ressemblent à une entrée (salades, crudités, soupes…) ; « Entrée » la range dans les entrées, « Non » la laisse où elle est.
+- Le plugin change d'entrée à chaque repas, toujours la même pour un repas donné. Dans le panneau : 🔀 entrée suivante, ✕ pas d'entrée ce repas ; dans la semaine, un menu par repas (Auto, une entrée précise, Sans entrée). 👎 sur une entrée = elle n'est plus proposée.
+- L'entrée compte dans la liste de courses, les calories, le frigo (Mangé) et les commandes ingrédients / préparation.
+- La règle « pas de salade quand il fait froid » ne s'applique pas aux entrées (c'est le plan qui les demande).
+
 ## Règles appliquées
 - **Quantités :** chaque repas est ajusté au plan.
   - Midi : 200 à 225 g de féculents cuits, 150 g de légumes.
@@ -80,6 +88,7 @@ Repas selon le plan de la diététicienne : menu de la semaine, calories du jour
 Les calories sont des estimations à partir de la table Ciqual (Anses), à 10 à 20 % près. Les ingrédients introuvables sont listés comme « non comptés ».
 
 ## Historique
+- **v12.7** : entrées. Ligne « Entrée » dans le plan (midi et soir) : une entrée à chaque repas, prise dans la nouvelle sorte « 🥗 Entrée » (15 entrées légères fournies). « Repérer les entrées » range d'un clic les salades, crudités et soupes du carnet. Entrée changeable ou retirée repas par repas ; comptée dans les courses, les calories et le frigo.
 - **v12.6** : la sauce quand elle rend le repas meilleur. Recettes trouvées sur le web : leur sauce devient ta sauce maison au goût le plus proche, et un plat sec ou fade (grillé, rôti, vapeur, papillote) reçoit la sauce qui va le mieux ; un plat déjà en sauce n'en prend pas une deuxième. « Relier aux sauces » fait de même sur le carnet (ajout seulement sur les plats complets, refusé si le plat sortirait du plan). Assemblages : sauce ajoutée quand ni la protéine ni les légumes n'en ont déjà une (au lieu d'au hasard).
 - **v12.5** : sauces maison. Nouvelle sorte « Sauce » (🥫) et 17 sauces de départ légères (tomate basilic, provençale, curry coco, teriyaki, aigre-douce, moutarde à l'ancienne, crème au poivre, citron-aneth, yaourt-menthe, béchamel légère, fromage blanc aux herbes, pesto sans fromage, chimichurri, cheddar légère, barbecue, yaourt tandoori, chermoula). Une ligne « sauce tomate », « pesto », « béchamel »… (toute prête) est remplacée par ta sauce, détaillée en ingrédients bruts pour les courses et les apports, avec sa préparation dans les étapes. Bouton « Relier aux sauces » (et quelques recettes chaque nuit) : l'IA repère les recettes qui font leur propre sauce au même goût et la remplace par la tienne (vérifié par le plugin, « Délier » pour revenir en arrière). Assemblages : sauce facultative (Composer moi-même, agent, génération automatique). L'IA prend tes sauces quand elle écrit une recette, et « Proposer » peut créer de nouvelles sauces.
 - **v12.4** : nettoyage du code. Retirés : les anciennes mises à jour (v5 à v23 : Open Prices, tickets, Mealie, mcpIA, IA Claude, IMAP, anciennes recettes, agenda intégré) qui tournaient à chaque mise à jour ; les appels directs à l'IA qui bloquaient la page (remplacés par les demandes en arrière-plan) ; des fonctions, réglages et données que plus rien n'utilisait ; le dossier resources vide. Les goûts de départ (cheddar et emmental seulement) ne sont plus remis à chaque mise à jour : seulement à la première installation.

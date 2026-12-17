@@ -347,6 +347,9 @@ class repasNutri {
         } else {
             return null;
         }
+        if (!empty($slot['entree'])) {
+            $t = self::ajouter($t, self::lignes(repas::lignesEntree($slot['entree'], 1))); // v12.7 : ta part de l'entrée
+        }
         $extra = trim((string) ($plan[$slot['moment']]['extra'] ?? ''));
         if ($extra !== '') {
             $t = self::ajouter($t, self::lignes(self::lignesTexte($extra)));

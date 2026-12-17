@@ -69,11 +69,11 @@ $alimentsLabels = array(
                         <table class="table table-condensed table-bordered">
                             <thead><tr><th></th><th>{{Déjeuner}}</th><th>{{Dîner}}</th></tr></thead>
                             <tbody>
-                                <?php foreach (array('feculent' => 'Féculents', 'legumes' => 'Légumes', 'vpo' => 'Viande / poisson / œufs', 'huile' => 'Huile', 'extra' => 'En plus') as $k => $lbl) { ?>
+                                <?php foreach (array('entree' => 'Entrée', 'feculent' => 'Féculents', 'legumes' => 'Légumes', 'vpo' => 'Viande / poisson / œufs', 'huile' => 'Huile', 'extra' => 'En plus') as $k => $lbl) { ?>
                                 <tr>
-                                    <td><?php echo $lbl; ?></td>
-                                    <td><input class="form-control input-sm planAttr" data-path="midi.<?php echo $k; ?>"/></td>
-                                    <td><input class="form-control input-sm planAttr" data-path="soir.<?php echo $k; ?>"/></td>
+                                    <td><?php echo $lbl; ?><?php if ($k == 'entree') { ?> <sup><i class="fas fa-question-circle tooltips" title="{{Rempli (ex. « petite salade ») = une recette de la sorte Entrée est ajoutée à chaque repas, avec ses courses et ses calories. Vide = pas d'entrée.}}"></i></sup><?php } ?></td>
+                                    <td><input class="form-control input-sm planAttr" data-path="midi.<?php echo $k; ?>"<?php echo $k == 'entree' ? ' placeholder="{{vide = pas d\'entrée}}"' : ''; ?>/></td>
+                                    <td><input class="form-control input-sm planAttr" data-path="soir.<?php echo $k; ?>"<?php echo $k == 'entree' ? ' placeholder="{{vide = pas d\'entrée}}"' : ''; ?>/></td>
                                 </tr>
                                 <?php } ?>
                             </tbody>

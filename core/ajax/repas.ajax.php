@@ -150,6 +150,21 @@ try {
             $r = repas::changerRepas(init('jour'), init('moment'));
             $fin($r['nom']);
 
+        /* ---- v12.7 : entrées ---- */
+        case 'setEntree':
+            repas::setEntree(init('jour'), init('moment'), init('valeur', 'auto'));
+            $fin();
+
+        case 'changerEntree':
+            $fin(repas::changerEntree(init('jour'), init('moment')));
+
+        case 'candidatsEntree':
+            ajax::success(repas::candidatsEntree());
+
+        case 'classerEntree':
+            repas::classerEntree(intval(init('id')), init('choix'));
+            $fin();
+
         /* ---- liste de courses ---- */
         case 'aliasSupprimer':
             repasCourses::oublierAlias(init('cle'));

@@ -14,7 +14,7 @@ require_once __DIR__ . '/repasMemoire.php';
 class repas extends eqLogic {
 
     /** À augmenter à chaque changement de tables : le plugin se met à jour tout seul, même sans relancer l'installation */
-    const VERSION_BASE = 25;
+    const VERSION_BASE = 26;
 
     public static function verifierBase() {
         if (intval(config::byKey('version_base', 'repas', 0)) >= self::VERSION_BASE) {
@@ -166,6 +166,8 @@ class repas extends eqLogic {
         $sql[] = "ALTER TABLE `repas_recette` ADD COLUMN IF NOT EXISTS `plaisir` TINYINT NOT NULL DEFAULT 0";
         $sql[] = "ALTER TABLE `repas_menu` ADD COLUMN IF NOT EXISTS `source_jour` DATE NULL";
         $sql[] = "ALTER TABLE `repas_gout` ADD COLUMN IF NOT EXISTS `remplace` VARCHAR(127) NULL";
+        // v12.7 : entrée du repas (NULL = choisie par le plugin, 0 = pas d'entrée ce repas-là)
+        $sql[] = "ALTER TABLE `repas_menu` ADD COLUMN IF NOT EXISTS `entree_id` INT NULL";
         foreach ($sql as $q) {
             DB::Prepare($q, array(), DB::FETCH_TYPE_ROW);
         }
@@ -363,7 +365,7 @@ class repas extends eqLogic {
                 'origine' => (string) ($r['origine'] ?? 'manuel'),
                 'gamelle' => isset($r['gamelle']) && !$r['gamelle'] ? 0 : 1,
                 'plaisir' => !empty($r['plaisir']) ? 1 : 0,
-                'type' => in_array($r['type'] ?? '', array('proteine', 'legume', 'feculent', 'sauce'), true) ? $r['type'] : 'plat',
+                'type' => in_array($r['type'] ?? '', array('proteine', 'legume', 'feculent', 'sauce', 'entree'), true) ? $r['type'] : 'plat',
                 'famille' => isset(repasAssemblage::$_familles[$r['famille'] ?? '']) ? $r['famille'] : null,
             ),
             DB::FETCH_TYPE_ROW
@@ -634,6 +636,7 @@ class repas extends eqLogic {
                 'vpo' => '150 g',
                 'huile' => '1 c. à soupe',
                 'extra' => '1 fruit',
+                'entree' => '',
             ),
             'soir' => array(
                 'feculent' => '125 g cuits (50 g crus)',
@@ -641,6 +644,7 @@ class repas extends eqLogic {
                 'vpo' => '150 g',
                 'huile' => '1 c. à soupe',
                 'extra' => '1 laitage',
+                'entree' => '',
             ),
             'regles' => array(
                 'max_oeufs' => 3,
@@ -2108,7 +2112,7 @@ class repas extends eqLogic {
             'note' => $note !== '' ? max(0, min(5, intval($note))) : null,
             'gamelle' => (!isset($r['gamelle']) || !empty($r['gamelle'])) ? 1 : 0,
             'plaisir' => !empty($r['plaisir']) ? 1 : 0,
-            'type' => in_array($r['type'] ?? '', array('proteine', 'legume', 'feculent', 'sauce'), true) ? $r['type'] : 'plat',
+            'type' => in_array($r['type'] ?? '', array('proteine', 'legume', 'feculent', 'sauce', 'entree'), true) ? $r['type'] : 'plat',
             'famille' => isset(repasAssemblage::$_familles[$r['famille'] ?? '']) ? $r['famille'] : null,
         );
         if ($v['type'] != 'plat') {
@@ -2482,8 +2486,26 @@ class repas extends eqLogic {
                 $lignes = self::fusionnerLignes($lignes, self::lignesRepas($rec, 'midi', $pourDemain, true)); // cuisiné le soir : même féculent à IG bas
             }
         }
+        // v12.7 : entrée du plan (petite salade…) : choisie dans les recettes « Entrée », en plus du plat
+        $choixEntree = ($row !== null && isset($row['entree_id']) && $row['entree_id'] !== null) ? intval($row['entree_id']) : null;
+        $entree = null;
+        $lignesEntree = array();
+        if ($rec && $couverts > 0 && $choixEntree !== 0 && self::entreePrevue($moment)) {
+            $entree = $choixEntree ? self::entreeParId($choixEntree) : null;
+            if ($entree === null) {
+                $entree = self::entreeAuto($jour, $moment);
+            }
+            if ($entree) {
+                $lignesEntree = self::lignesEntree($entree, $couverts);
+                $lignes = array_merge($lignesEntree, $lignes); // courses, frigo et commandes comptent l'entrée
+            }
+        }
         return array(
             'lignes' => $lignes,
+            'entree' => $entree,
+            'entree_lignes' => $lignesEntree,
+            'entree_auto' => $entree && !$choixEntree ? 1 : 0,
+            'entree_prevue' => self::entreePrevue($moment) ? 1 : 0,
             'reste' => $reste ? 1 : 0,
             'pour_demain' => $pourDemain,
             'source_jour' => $reste ? ($row['source_jour'] ?? null) : null,
@@ -2501,6 +2523,134 @@ class repas extends eqLogic {
             'auto' => $auto,
             'force' => $force,
         );
+    }
+
+    /* ---------- v12.7 : entrées ---------- */
+
+    /** Le plan demande une entrée à ce moment (ligne « Entrée » remplie) */
+    public static function entreePrevue($moment) {
+        $plan = self::getPlan();
+        return trim((string) ($plan[$moment == 'soir' ? 'soir' : 'midi']['entree'] ?? '')) !== '';
+    }
+
+    private static $_entrees = null;
+
+    /** Recettes de la sorte « Entrée » utilisables (pas refusées, sans aliment que tu n'aimes pas) */
+    public static function entrees($moment = null) {
+        if (self::$_entrees === null) {
+            self::$_entrees = array();
+            $gouts = self::gouts();
+            foreach ((array) DB::Prepare("SELECT * FROM repas_recette WHERE type = 'entree' AND statut = 'valide' AND avis >= 0 ORDER BY id", array(), DB::FETCH_TYPE_ALL) as $row) {
+                $r = self::decodeRecette($row, $gouts);
+                if ($r !== null && count($r['alertes']) == 0) {
+                    self::$_entrees[] = $r;
+                }
+            }
+        }
+        if ($moment === null) {
+            return self::$_entrees;
+        }
+        return array_values(array_filter(self::$_entrees, function ($r) use ($moment) {
+            return $r['moment'] == 'tous' || $r['moment'] == $moment;
+        }));
+    }
+
+    public static function entreeParId($id) {
+        foreach (self::entrees() as $r) {
+            if (intval($r['id']) == intval($id)) return $r;
+        }
+        $r = self::recette($id); // choisie à la main, même refusée depuis
+        return ($r !== null && $r['type'] == 'entree') ? $r : null;
+    }
+
+    /** Entrée choisie par le plugin : une différente à chaque repas, toujours la même pour un repas donné (courses stables) */
+    public static function entreeAuto($jour, $moment) {
+        $l = self::entrees($moment);
+        if (!count($l)) return null;
+        $n = intval(floor(strtotime($jour . ' 12:00:00') / 86400)) * 2 + ($moment == 'soir' ? 1 : 0);
+        return $l[$n % count($l)];
+    }
+
+    /** Lignes de l'entrée : la recette telle qu'écrite (1 portion), aliments « je n'aime pas » remplacés, × couverts */
+    public static function lignesEntree($r, $couverts) {
+        $out = array();
+        foreach ((array) ($r['ing_adaptes'] ?? $r['ingredients']) as $i) {
+            $l = $i + array('q' => null, 'u' => '');
+            if ($l['q'] !== null) {
+                $l['q'] = round($l['q'] * $couverts, 1);
+            }
+            $l['entree'] = 1;
+            $out[] = $l;
+        }
+        return $out;
+    }
+
+    /** 'auto' = le plugin choisit, 0 = pas d'entrée pour ce repas, sinon l'id d'une recette « Entrée » */
+    public static function setEntree($jour, $moment, $valeur) {
+        self::checkDate($jour);
+        self::checkMoment($moment);
+        $v = ($valeur === 'auto' || $valeur === '' || $valeur === null) ? null : max(0, intval($valeur));
+        DB::Prepare("INSERT INTO repas_menu (jour, moment, entree_id) VALUES (:j, :m, :e) ON DUPLICATE KEY UPDATE entree_id = :e2",
+            array('j' => $jour, 'm' => $moment, 'e' => $v, 'e2' => $v), DB::FETCH_TYPE_ROW);
+    }
+
+    /** Entrée suivante dans la liste */
+    public static function changerEntree($jour, $moment) {
+        $l = self::entrees($moment);
+        if (!count($l)) {
+            throw new Exception(__('Aucune recette « Entrée » dans le carnet', __FILE__));
+        }
+        $s = self::slot($jour, $moment);
+        $k = 0;
+        foreach ($l as $i => $r) {
+            if ($s['entree'] && intval($r['id']) == intval($s['entree']['id'])) $k = $i + 1;
+        }
+        $r = $l[$k % count($l)];
+        self::setEntree($jour, $moment, intval($r['id']));
+        return $r['nom'];
+    }
+
+    /** Recettes du carnet qui ressemblent à une entrée (salade, crudités, soupe…), à ranger d'un clic */
+    public static function candidatsEntree() {
+        $ignorees = config::byKey('entree_ignorees', 'repas', array());
+        $ignorees = is_array($ignorees) ? array_map('intval', $ignorees) : array();
+        $mots = array('salade', 'crudite', 'soupe', 'veloute', 'potage', 'gaspacho', 'gazpacho', 'creme de', 'bouillon de', 'taboule', 'carotte rapee', 'carottes rapees',
+            'remoulade', 'coleslaw', 'concombre', 'radis', 'betterave', 'tomate', 'endive', 'chou rouge', 'verrine', 'tzatziki', 'houmous', 'avocat', 'champignon cru', 'asperge', 'poireaux vinaigrette', 'mache');
+        $out = array();
+        foreach ((array) DB::Prepare("SELECT id, nom, type, proteine, ingredients FROM repas_recette WHERE type IN ('plat', 'legume') AND statut = 'valide' AND origine <> 'auto' ORDER BY nom", array(), DB::FETCH_TYPE_ALL) as $r) {
+            if (in_array(intval($r['id']), $ignorees, true)) continue;
+            $n = ' ' . self::norm($r['nom']) . ' ';
+            $trouve = '';
+            foreach ($mots as $m) {
+                if (strpos($n, ' ' . $m) !== false) { $trouve = $m; break; }
+            }
+            if ($trouve === '') continue;
+            // un plat complet (avec protéine et féculent) fait une très grosse entrée : signalé
+            $ings = json_decode((string) $r['ingredients'], true);
+            $complet = array();
+            foreach ((array) $ings as $i) {
+                $c = $i['c'] ?? self::categorieIngredient($i['n'] ?? '');
+                if ($c == 'p') $complet['p'] = 'protéine';
+                if ($c == 'f') $complet['f'] = 'féculent';
+            }
+            $out[] = array('id' => intval($r['id']), 'nom' => $r['nom'], 'type' => $r['type'], 'avec' => array_values($complet));
+        }
+        return $out;
+    }
+
+    /** Range une recette : 'entree' = devient une entrée, 'ignorer' = ne plus la proposer */
+    public static function classerEntree($id, $choix) {
+        $id = intval($id);
+        if ($choix === 'entree') {
+            DB::Prepare("UPDATE repas_recette SET type = 'entree', proteine = 'autre', plaisir = 0 WHERE id = :id AND type IN ('plat', 'legume')", array('id' => $id), DB::FETCH_TYPE_ROW);
+            repasAssemblage::elementSupprime($id); // n'est plus un élément d'assemblage
+            self::$_entrees = null;
+            return;
+        }
+        $ignorees = config::byKey('entree_ignorees', 'repas', array());
+        $ignorees = is_array($ignorees) ? $ignorees : array();
+        $ignorees[] = $id;
+        config::save('entree_ignorees', array_values(array_unique(array_map('intval', $ignorees))), 'repas');
     }
 
     /** v11.3 : ce que l'IA doit savoir des couverts (agenda, invités) ; '' si repas habituel */
@@ -3241,7 +3391,7 @@ class repas extends eqLogic {
         foreach ((array) $lignes as $l) {
             $q = $l['q'] !== null ? rtrim(rtrim(number_format(floatval($l['q']), 1, ',', ''), '0'), ',') . (($l['u'] !== '' && $l['u'] !== 'u') ? ' ' . $l['u'] : '') . ' ' : '';
             $etat = !empty($l['etat']) ? ' (' . $l['etat'] . ')' : '';
-            $out[] = trim($q . $l['n'] . $etat);
+            $out[] = trim($q . $l['n'] . $etat) . (!empty($l['entree']) ? ' (entrée)' : '');
         }
         return count($out) ? implode(', ', $out) : '';
     }
@@ -3291,7 +3441,11 @@ class repas extends eqLogic {
                 $eq->checkAndUpdateCmd('couverts_' . $m, $s['couverts']);
                 $eq->checkAndUpdateCmd('demain_' . $m, self::slotNom(self::slot($d, $m, $byId)));
                 $eq->checkAndUpdateCmd('ingredients_' . $m, self::lignesTexteCmd($s['lignes']));
-                $eq->checkAndUpdateCmd('etapes_' . $m, $s['recette'] ? trim((string) ($s['recette']['etapes_adaptees'] ?? $s['recette']['etapes'] ?? '')) : '');
+                $etapes = $s['recette'] ? trim((string) ($s['recette']['etapes_adaptees'] ?? $s['recette']['etapes'] ?? '')) : '';
+                if ($s['entree']) {
+                    $etapes = 'Entrée — ' . $s['entree']['nom'] . ' : ' . trim((string) ($s['entree']['etapes_adaptees'] ?? $s['entree']['etapes'] ?? '')) . "\n\n" . $etapes;
+                }
+                $eq->checkAndUpdateCmd('etapes_' . $m, $etapes);
 
                 $list = array();
                 foreach (self::recettesCompatibles($m, $recettes, true, $j) as $r) {

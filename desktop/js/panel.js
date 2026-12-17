@@ -208,9 +208,9 @@
     return jours[x.getDay()] + ' ' + x.getDate() + ' ' + mois[x.getMonth()]
   }
   var ORIGINES = { claude: 'IA', base: 'Base', ia: 'Web', manuel: 'Perso', auto: 'Assemblé' }
-  var ELEMENTS = ['proteine', 'legume', 'feculent', 'sauce']
+  var ELEMENTS = ['proteine', 'legume', 'feculent', 'sauce', 'entree']
   function estElement(r) { return ELEMENTS.indexOf(r.type) >= 0 }
-  var TYPE_ICONE = { plat: '🍽', proteine: '🍗', legume: '🥦', feculent: '🍚', sauce: '🥫', assemblage: '🧩' }
+  var TYPE_ICONE = { plat: '🍽', proteine: '🍗', legume: '🥦', feculent: '🍚', sauce: '🥫', entree: '🥗', assemblage: '🧩' }
   function badgeType(r) {
     var t = r.type || 'plat'
     if (t === 'plat') return ''
@@ -279,6 +279,41 @@
       })
     }
     return CACHE_COMP[cle]
+  }
+  /* v12.7 : entrée du plan (petite salade…) */
+  function entreesDispo(moment) {
+    return S.data.recettes.filter(function (r) { return r.type === 'entree' && r.statut === 'valide' && parseInt(r.avis, 10) >= 0 && (r.moment === 'tous' || r.moment === moment) })
+  }
+  function selectEntree(slot) {
+    if (!parseInt(slot.entree_prevue, 10) || !slot.recette || slot.mange) return ''
+    var choix = slot.entree && !parseInt(slot.entree_auto, 10) ? String(slot.entree.id) : (slot.entree ? 'auto' : '0')
+    var h = '<select style="margin-top:4px" data-chg="entree" data-jour="' + slot.jour + '" data-moment="' + slot.moment + '" title="Entrée de ce repas">'
+    h += '<option value="auto"' + (choix === 'auto' ? ' selected' : '') + '>🥗 Auto' + (slot.entree && choix === 'auto' ? ' : ' + esc(slot.entree.nom) : '') + '</option>'
+    entreesDispo(slot.moment).forEach(function (r) { h += '<option value="' + r.id + '"' + (choix === String(r.id) ? ' selected' : '') + '>🥗 ' + esc(r.nom_adapte || r.nom) + '</option>' })
+    if (slot.entree && choix !== 'auto' && !entreesDispo(slot.moment).some(function (r) { return r.id == slot.entree.id })) h += '<option value="' + slot.entree.id + '" selected>🥗 ' + esc(slot.entree.nom) + '</option>'
+    h += '<option value="0"' + (choix === '0' ? ' selected' : '') + '>Sans entrée</option></select>'
+    return h
+  }
+  function blocEntree(slot, key) {
+    if (!parseInt(slot.entree_prevue, 10) || !slot.recette) return ''
+    var d = 'data-jour="' + slot.jour + '" data-moment="' + slot.moment + '"'
+    var e = slot.entree
+    if (!e) {
+      if (!entreesDispo(slot.moment).length) return '<div class="rp-row"><span class="rp-badge warn">🥗 Le plan demande une entrée, mais aucune recette n\'est rangée en « Entrée » (onglet Recettes → Repérer les entrées)</span></div>'
+      return slot.mange ? '' : '<div class="rp-row"><span class="rp-small">🥗 Sans entrée ce repas</span><button class="rp-btn sm" data-act="entreeAuto" ' + d + '>Remettre une entrée</button></div>'
+    }
+    var h = '<div class="rp-row" style="align-items:center"><span>🥗 <b>Entrée :</b> ' + esc(e.nom_adapte || e.nom) + '</span>'
+    if (!slot.mange) {
+      h += '<button class="rp-btn sm" data-act="changerEntree" ' + d + ' title="Entrée suivante"><i class="fas fa-random"></i></button>'
+      h += '<button class="rp-btn sm" data-act="sansEntree" ' + d + ' title="Pas d\'entrée pour ce repas"><i class="fas fa-times"></i></button>'
+    }
+    h += '</div>'
+    if (S.open[key]) {
+      h += '<div class="rp-recette"><div><div class="rp-lbl">Entrée pour ' + num(slot.couverts) + ' couvert(s)</div><ul class="rp-list">'
+      ;(slot.entree_lignes || []).forEach(function (i) { h += '<li>' + ingTxt(i, 1) + '</li>' })
+      h += '</ul></div><div><div class="rp-lbl">Préparation</div><div style="white-space:pre-line;font-size:14px;margin-top:6px">' + esc(e.etapes_adaptees || e.etapes || '—') + '</div></div></div>'
+    }
+    return h
   }
   function selectRecette(slot, cls) {
     var opts = '<option value="0">— choisir —</option>'
@@ -389,19 +424,21 @@
       return h + '</div>'
     }
     h += '<div class="rp-name">' + (parseInt(slot.reste, 10) === 1 ? '🥡 ' : '') + esc(r ? (r.nom_adapte || r.nom) : slot.texte) + (r && parseInt(r.avis, 10) === 1 ? ' <i class="fas fa-heart" style="color:var(--rp-bad)"></i>' : '') + '</div>'
-    if (slot.nutri) h += '<div class="rp-small"><i class="fas fa-fire-alt"></i> ' + nutriCourt(slot.nutri) + ' <span style="opacity:.7">(ta part : 1 couvert' + (slot.couverts != 1 ? ' sur ' + num(slot.couverts) : '') + (slot.moment === 'midi' ? ', fruit compris' : ', laitage compris') + ')</span></div>'
+    if (slot.nutri) h += '<div class="rp-small"><i class="fas fa-fire-alt"></i> ' + nutriCourt(slot.nutri) + ' <span style="opacity:.7">(ta part : 1 couvert' + (slot.couverts != 1 ? ' sur ' + num(slot.couverts) : '') + (slot.entree ? ', entrée' : '') + (slot.moment === 'midi' ? ', fruit compris' : ', laitage compris') + ')</span></div>'
     if (parseInt(slot.reste, 10) === 1) h += '<div class="rp-small">Gamelle préparée ' + (slot.source_jour ? nomJour(slot.source_jour) + ' soir' : 'la veille') + ' : à réchauffer, rien à cuisiner.</div>'
     var ng = parseInt(slot.pour_demain || 0, 10)
     if (ng > 0) h += '<div class="rp-row"><span class="rp-badge warn">🥡 Cuisine ' + ng + ' portion' + (ng > 1 ? 's' : '') + ' de plus et mets-les en boîte pour ' + (slot.gamelles_pour || []).map(function (d) { return nomJour(d) + ' midi' }).join(' et ') + '</span></div>'
     if (r && parseInt(r.plaisir || 0, 10) === 1 && slot.moment === 'soir') h += '<div class="rp-row"><span class="rp-badge ok">🎉 Soir plaisir</span></div>'
+    h += blocEntree(slot, key)
     if (r && r.alertes.length) h += '<div class="rp-row">' + r.alertes.map(function (a) { return '<span class="rp-badge bad">' + esc(a) + '</span>' }).join('') + '</div>'
     if (r && r.subs && r.subs.length && parseInt(slot.reste, 10) !== 1) h += '<div class="rp-row">' + subsBadge(r) + '</div>'
     if (r && S.open[key]) {
       h += '<div class="rp-recette"><div><div class="rp-lbl">' + (parseInt(slot.reste, 10) === 1 ? 'Déjà cuisiné hier soir' : 'À cuisiner pour ' + num(slot.couverts) + ' couvert(s)' + (ng > 0 ? ' + ' + ng + ' gamelle' + (ng > 1 ? 's' : '') : '')) + '</div>'
       if (parseInt(slot.reste, 10) !== 1 && (slot.couverts != 1 || ng > 0)) h += '<div class="rp-small" style="margin-bottom:4px">Toute la casserole. Ta part = 1 couvert, les calories ci-dessus sont pour ta part.</div>'
       h += '<ul class="rp-list">'
-      slot.lignes.forEach(function (i) { h += '<li>' + ingTxt(i, 1) + (i.ajout ? ' <span class="rp-small">(accompagnement ajouté pour le plan)</span>' : '') + igTxt(i) + '</li>' })
-      h += '</ul>' + poeleeTxt(slot.lignes) + '<div class="rp-small"><i class="fas fa-balance-scale"></i> Quantités ajustées au plan de la diététicienne (' + (slot.moment === 'soir' ? 'soir' : 'midi') + ')</div>' + nutriManque(slot.nutri) + '</div><div><div class="rp-lbl">Préparation</div><div style="white-space:pre-line;font-size:14px;margin-top:6px">' + esc(r.etapes_adaptees || r.etapes || '—') + '</div>'
+      var plat = slot.lignes.filter(function (i) { return !i.entree })
+      plat.forEach(function (i) { h += '<li>' + ingTxt(i, 1) + (i.ajout ? ' <span class="rp-small">(accompagnement ajouté pour le plan)</span>' : '') + igTxt(i) + '</li>' })
+      h += '</ul>' + poeleeTxt(plat) + '<div class="rp-small"><i class="fas fa-balance-scale"></i> Quantités ajustées au plan de la diététicienne (' + (slot.moment === 'soir' ? 'soir' : 'midi') + ')</div>' + nutriManque(slot.nutri) + '</div><div><div class="rp-lbl">Préparation</div><div style="white-space:pre-line;font-size:14px;margin-top:6px">' + esc(r.etapes_adaptees || r.etapes || '—') + '</div>'
       if (r.commentaire) h += '<div class="rp-small" style="margin-top:6px"><i class="fas fa-sticky-note"></i> ' + esc(r.commentaire) + '</div>'
       if (r.source) h += '<div class="rp-small" style="margin-top:6px"><a href="' + esc(r.source) + '" target="_blank" rel="noopener">Recette d\'origine</a></div>'
       h += '</div></div>'
@@ -434,10 +471,10 @@
     var g = '<div class="rp-g3"><div>'
     g += collation('Collation du matin · 9 h', p.collation_matin, 'coffee')
     g += carteRepas(d.jour.midi, 'Midi', 'sun')
-    g += '<div class="rp-small" style="margin:-4px 0 10px 4px">Plan : féculents ' + esc(p.midi.feculent) + ' · légumes ' + esc(p.midi.legumes) + ' · protéines ' + esc(p.midi.vpo) + ' · ' + esc(p.midi.extra) + '</div>'
+    g += '<div class="rp-small" style="margin:-4px 0 10px 4px">Plan : ' + (p.midi.entree ? 'entrée ' + esc(p.midi.entree) + ' · ' : '') + 'féculents ' + esc(p.midi.feculent) + ' · légumes ' + esc(p.midi.legumes) + ' · protéines ' + esc(p.midi.vpo) + ' · ' + esc(p.midi.extra) + '</div>'
     g += collation('Collation de l\'après-midi · 16-17 h', p.collation_am, 'apple-alt')
     g += carteRepas(d.jour.soir, 'Soir', 'moon')
-    g += '<div class="rp-small" style="margin:-4px 0 10px 4px">Plan : féculents ' + esc(p.soir.feculent) + ' · légumes ' + esc(p.soir.legumes) + ' · protéines ' + esc(p.soir.vpo) + ' · ' + esc(p.soir.extra) + '</div>'
+    g += '<div class="rp-small" style="margin:-4px 0 10px 4px">Plan : ' + (p.soir.entree ? 'entrée ' + esc(p.soir.entree) + ' · ' : '') + 'féculents ' + esc(p.soir.feculent) + ' · légumes ' + esc(p.soir.legumes) + ' · protéines ' + esc(p.soir.vpo) + ' · ' + esc(p.soir.extra) + '</div>'
     g += '</div><div>'
 
     var urgent = d.stock.filter(function (s) {
@@ -583,6 +620,8 @@
         if (m === 'soir' && s.recette && parseInt(s.recette.plaisir || 0, 10) === 1) h += '<div class="rp-small">🎉 plaisir</div>'
         if (s.nutri) h += '<div class="rp-small" title="' + esc(nutriCourt(s.nutri)) + '">' + s.nutri.kcal + ' kcal</div>'
         h += s.mange ? '<div style="font-size:13px;margin:4px 0">' + esc(s.recette ? s.recette.nom : s.texte) + '</div>' : selectRecette(s)
+        if (s.mange && s.entree) h += '<div class="rp-small">🥗 ' + esc(s.entree.nom) + '</div>'
+        h += selectEntree(s)
         var bg = boutonGamelle(s, true)
         if (bg) h += '<div style="margin-top:4px">' + bg + '</div>'
         var opts = [['auto', 'Auto (' + num(s.auto !== undefined && s.auto !== null ? s.auto : 1 + (s.enfant ? S.data.enfantCoef : 0)) + ')'], ['0', '0 (dehors)'], ['1', '1'], [String(1 + S.data.enfantCoef), num(1 + S.data.enfantCoef) + ' (avec enfant)'], ['2', '2'], ['3', '3'], ['4', '4']]
@@ -745,7 +784,7 @@
     h += '<div class="rp-lbl">Nom</div><input class="rp-full" data-f="nom" value="' + esc(e.nom || '') + '" placeholder="Poulet citron, riz et courgettes">'
     var te = e.type || 'plat'
     h += '<div class="rp-row">'
-    h += '<div><div class="rp-lbl">Sorte</div><select data-f="type">' + ['plat', 'proteine', 'legume', 'feculent', 'sauce'].map(function (k) { return '<option value="' + k + '"' + (te === k ? ' selected' : '') + '>' + TYPE_ICONE[k] + ' ' + esc((S.data.types || {})[k] || k) + '</option>' }).join('') + '</select></div>'
+    h += '<div><div class="rp-lbl">Sorte</div><select data-f="type">' + ['plat', 'entree', 'proteine', 'legume', 'feculent', 'sauce'].map(function (k) { return '<option value="' + k + '"' + (te === k ? ' selected' : '') + '>' + TYPE_ICONE[k] + ' ' + esc((S.data.types || {})[k] || k) + '</option>' }).join('') + '</select></div>'
     h += '<div><div class="rp-lbl">Famille de goût</div><select data-f="famille"><option value="">—</option>' + Object.keys(S.data.familles || {}).map(function (k) { return '<option value="' + k + '"' + (e.famille === k ? ' selected' : '') + '>' + esc(S.data.familles[k]) + '</option>' }).join('') + '</select></div>'
     h += '</div><div class="rp-small">Protéine, légumes ou féculent seuls sont des éléments : le plugin les assemble en repas (même famille de goût), avec les quantités du plan (150 g de protéine, 150 g de légumes, 85 g de féculent cru par portion).</div>'
     h += '<div class="rp-row">'
@@ -820,15 +859,30 @@
     h += '<div class="rp-small" style="margin-top:4px"><i class="fas fa-info-circle"></i> Suis les quantités ci-dessus plutôt que celles écrites dans les étapes.</div>'
     return h + '</div>'
   }
+  function tuileCandidats() {
+    var l = S.candidats
+    var h = '<div class="rp-tile"><div class="rp-h">🥗 Recettes qui peuvent être une entrée <span class="rp-grow"></span><button class="rp-btn sm" data-act="fermerCandidats"><i class="fas fa-times"></i></button></div>'
+    if (l === 'charge') return h + '<div class="rp-small">Recherche…</div></div>'
+    if (!l.length) return h + '<div class="rp-small">Rien de plus à ranger : salades, crudités et soupes du carnet sont déjà classées.</div></div>'
+    h += '<div class="rp-small" style="margin-bottom:6px">« Entrée » : la recette rejoint les entrées et sort des plats (elle ne sera plus servie comme plat principal). « Non » : elle reste où elle est et ne sera plus proposée ici.</div>'
+    l.forEach(function (c) {
+      h += '<div class="rp-flex" style="margin:4px 0"><span class="rp-grow">' + (TYPE_ICONE[c.type] || '') + ' ' + esc(c.nom)
+      if (c.avec.length) h += ' <span class="rp-small" style="color:var(--rp-warn)">(contient ' + esc(c.avec.join(' et ')) + ' : plutôt un plat, à alléger si tu la ranges en entrée)</span>'
+      h += '</span><button class="rp-btn sm acc" data-act="classerEntree" data-id="' + c.id + '" data-choix="entree">🥗 Entrée</button><button class="rp-btn sm" data-act="classerEntree" data-id="' + c.id + '" data-choix="ignorer">Non</button></div>'
+    })
+    return h + '</div>'
+  }
   function vRecettes() {
     var h = ''
+    if (S.candidats) h += tuileCandidats()
     if (S.editRecette) h += formRecette()
     h += tuileProposer()
     h += '<div class="rp-row" style="margin:0 0 10px">'
     h += '<input class="rp-grow" data-chg="filtre" placeholder="Rechercher une recette" value="' + esc(S.filtre) + '">'
     h += '<select data-chg="filtreAvis">' + [['toutes', 'Toutes'], ['aimees', 'Aimées ♥'], ['plaisir', 'Plaisir 🎉'], ['gamelle', 'En gamelle 🥡'], ['claude', 'Écrites par l\'IA'], ['refusees', 'Refusées']].map(function (o) { return '<option value="' + o[0] + '"' + (S.filtreAvis === o[0] ? ' selected' : '') + '>' + o[1] + '</option>' }).join('') + '</select>'
-    h += '<select data-chg="filtreType">' + [['tous', 'Plats et éléments'], ['plat', '🍽 Plats complets'], ['proteine', '🍗 Protéines'], ['legume', '🥦 Légumes'], ['feculent', '🍚 Féculents'], ['sauce', '🥫 Sauces'], ['assemblage', '🧩 Assemblages']].map(function (o) { return '<option value="' + o[0] + '"' + (S.filtreType === o[0] ? ' selected' : '') + '>' + o[1] + '</option>' }).join('') + '</select>'
+    h += '<select data-chg="filtreType">' + [['tous', 'Plats et éléments'], ['plat', '🍽 Plats complets'], ['proteine', '🍗 Protéines'], ['legume', '🥦 Légumes'], ['feculent', '🍚 Féculents'], ['sauce', '🥫 Sauces'], ['entree', '🥗 Entrées'], ['assemblage', '🧩 Assemblages']].map(function (o) { return '<option value="' + o[0] + '"' + (S.filtreType === o[0] ? ' selected' : '') + '>' + o[1] + '</option>' }).join('') + '</select>'
     h += '<button class="rp-btn acc" data-act="newRecette"><i class="fas fa-plus"></i> Nouvelle recette</button>'
+    h += '<button class="rp-btn" data-act="repererEntrees" title="Liste les recettes du carnet qui peuvent servir d\'entrée (salades, crudités, soupes…) pour les ranger en « Entrée »"><i class="fas fa-leaf"></i> Repérer les entrées</button>'
     if ((S.data.claude || {}).ok) h += '<button class="rp-btn" data-act="relierSauces" title="L\'IA relit tes recettes : une sauce faite dans la recette devient ta sauce maison au même goût, et un plat sec ou fade (grillé, vapeur) reçoit la sauce qui va le mieux"><i class="fas fa-tint"></i> Relier aux sauces</button>'
     h += '<button class="rp-btn" data-act="exporterRecettes" title="Télécharger ton carnet (pour l\'ajouter sur un autre Jeedom)"><i class="fas fa-file-export"></i> Exporter</button>'
     h += '<button class="rp-btn" data-act="importerRecettes" title="Ajouter un carnet exporté : les recettes déjà présentes ne sont pas doublées"><i class="fas fa-file-import"></i> Importer</button>'
@@ -1001,6 +1055,19 @@
       case 'valider': act('valider', jm); break
       case 'annuler': act('annuler', jm); break
       case 'changer': act('changer', jm); break
+      case 'changerEntree': act('changerEntree', jm); break
+      case 'sansEntree': act('setEntree', { jour: jm.jour, moment: jm.moment, valeur: 0 }); break
+      case 'entreeAuto': act('setEntree', { jour: jm.jour, moment: jm.moment, valeur: 'auto' }); break
+      case 'repererEntrees':
+        S.candidats = 'charge'; render()
+        api('candidatsEntree', {}).then(function (l) { S.candidats = l; render() }, function () { S.candidats = null; render() })
+        break
+      case 'fermerCandidats': S.candidats = null; render(); break
+      case 'classerEntree':
+        var cid = parseInt(id, 10)
+        if (Array.isArray(S.candidats)) S.candidats = S.candidats.filter(function (c) { return c.id !== cid })
+        act('classerEntree', { id: cid, choix: b.getAttribute('data-choix') })
+        break
       case 'gamelle': act('setGamelle', { jour: b.getAttribute('data-jour'), nb: b.getAttribute('data-nb') }); break
       case 'avis': act('avisRecette', { id: id, avis: b.getAttribute('data-avis') }); break
       case 'note': act('noteRecette', { id: id, note: b.getAttribute('data-note') }); break
@@ -1220,6 +1287,7 @@
     }
     if (c === 'filtreType') { S.filtreType = el.value; S.nbRec = 40; render() }
     if (c === 'compose') { S.composer[el.getAttribute('data-k')] = el.value; render() }
+    if (c === 'entree') act('setEntree', { jour: el.getAttribute('data-jour'), moment: el.getAttribute('data-moment'), valeur: el.value })
     if (c === 'couverts') act('setCouverts', { jour: el.getAttribute('data-jour'), moment: el.getAttribute('data-moment'), valeur: el.value })
     if (c === 'filtreAvis') { S.filtreAvis = el.value; render() }
   })

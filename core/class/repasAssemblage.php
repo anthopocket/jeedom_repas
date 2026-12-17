@@ -22,6 +22,7 @@ class repasAssemblage {
         'legume' => 'Légumes',
         'feculent' => 'Féculent',
         'sauce' => 'Sauce',
+        'entree' => 'Entrée',
         'assemblage' => 'Assemblage',
     );
 
@@ -46,7 +47,7 @@ class repasAssemblage {
 
     /** Ce qui compose un repas : le reste du carnet, ce sont des éléments à assembler */
     public static function estRepas($r) {
-        return !in_array($r['type'] ?? 'plat', array('proteine', 'legume', 'feculent', 'sauce'), true);
+        return !in_array($r['type'] ?? 'plat', array('proteine', 'legume', 'feculent', 'sauce', 'entree'), true);
     }
 
     public static function estElement($r) {

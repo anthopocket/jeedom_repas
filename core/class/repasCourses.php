@@ -105,7 +105,7 @@ class repasCourses {
                 continue;
             }
             foreach ($s['lignes'] as $i) {
-                $ajouter($i['n'], $i['q'], $i['u'], $s['recette']['nom'] . '|' . $i['n']);
+                $ajouter($i['n'], $i['q'], $i['u'], (!empty($i['entree']) && !empty($s['entree']) ? 'Entrée ' . $s['entree']['nom'] : $s['recette']['nom']) . '|' . $i['n']);
             }
         }
         // achats fixes (collations, fruit du midi, laitage du soir) : 7 jours, pour l'adulte

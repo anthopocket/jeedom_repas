@@ -1275,7 +1275,8 @@ class repasClaude {
         $t = "PLAN DE LA DIÉTÉTICIENNE (1 portion adulte)\n";
         foreach (array('midi' => 'MIDI', 'soir' => 'SOIR') as $m => $titre) {
             $t .= $titre . ' : féculents ' . $p[$m]['feculent'] . ' ; légumes ' . $p[$m]['legumes'] . ' ; viande/poisson/œufs ' . $p[$m]['vpo']
-                . ' ; matière grasse ' . $p[$m]['huile'] . ' ; + ' . $p[$m]['extra'] . "\n";
+                . ' ; matière grasse ' . $p[$m]['huile'] . ' ; + ' . $p[$m]['extra']
+                . (trim((string) ($p[$m]['entree'] ?? '')) !== '' ? ' ; entrée en plus du plat : ' . $p[$m]['entree'] . ' (le plugin l\'ajoute lui-même, ne la mets pas dans le plat)' : '') . "\n";
         }
         $t .= 'Collation matin : ' . $p['collation_matin'] . "\nCollation après-midi : " . $p['collation_am'] . "\n";
         $t .= "Règles : viande rouge, poisson gras, charcuterie le midi seulement, 3 fois par semaine maximum ; œufs 3 repas par semaine maximum ; tout fait maison (pas de purée, poêlée ou sauce toute prête) ; crème légère.\n";
